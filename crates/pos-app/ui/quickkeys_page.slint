@@ -1,0 +1,159 @@
+// Inventory > Quick Keys (Python: supervisor Quick Keys tab): assign a product to each of the
+// cashier's F-keys F1 to F8. Pick a product from a search; Save writes all eight at once.
+
+import { Theme } from "theme.slint";
+import { AmberButton, SmallButton } from "widgets.slint";
+
+/// state: 0 = nothing assigned, 1 = a product, 2 = the product has since been deleted
+export struct QuickKeyRowData { slot: string, name: string, detail: string, price: string, state: int }
+
+component KeyRow inherits Rectangle {
+    in property <QuickKeyRowData> key;
+    callback pick();
+    callback clear();
+
+    height: 48px;
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: stretch;
+        Rectangle {
+            width: 46px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            background: Theme.dark;
+            border-radius: 6px;
+            Text { text: root.key.slot; color: Theme.accent; font-size: 12px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 38px;
+            y: (parent.height - self.height) / 2;
+            background: white;
+            border-radius: 6px;
+            border-width: 1.5px;
+            border-color: touch.has-hover ? Theme.accent : root.key.state == 2 ? Theme.red : Theme.border;
+            touch := TouchArea { clicked => { root.pick(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                if root.key.state == 0 : Text {
+                    text: "— No product assigned —";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if root.key.state == 1 : HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+                    Text { text: root.key.name; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                    Text { text: root.key.detail; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: root.key.price; font-size: 13px; font-weight: 700; color: Theme.green; vertical-alignment: center; }
+                }
+                if root.key.state == 2 : Text {
+                    text: root.key.detail;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.red;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text { text: "▾"; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+            }
+        }
+        Rectangle {
+            width: 64px;
+            if root.key.state != 0 : SmallButton {
+                width: 58px;
+                y: (parent.height - self.height) / 2;
+                text: "Clear";
+                tone: Theme.red;
+                hover-bg: Theme.red-light;
+                clicked => { root.clear(); }
+            }
+        }
+    }
+}
+
+export component QuickKeysPage inherits Rectangle {
+    in property <[QuickKeyRowData]> keys;
+    in property <string> status-text;
+    in property <bool> status-ok;
+    in property <bool> dirty;
+
+    callback pick(int);
+    callback clear(int);
+    callback save();
+
+    background: Theme.warm-white;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height - 64px;
+
+        VerticalLayout {
+            padding-left: max(20px, (parent.width - 820px) / 2);
+            padding-right: max(20px, (parent.width - 820px) / 2);
+            padding-top: 20px;
+            spacing: 12px;
+            alignment: start;
+
+            Text {
+                text: "Assign a product to each of the cashier's F-keys. Click a key to search by name or barcode, then pick the product. Any sellable product works, including cases and flavours.";
+                font-size: 12px;
+                color: Theme.label;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                height: rows.preferred-height + 24px;
+                rows := VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    for k[i] in root.keys : KeyRow {
+                        key: k;
+                        pick => { root.pick(i); }
+                        clear => { root.clear(i); }
+                    }
+                }
+            }
+            Text {
+                text: "Prices shown are today's selling prices. Change a product's price in Products and its key follows.";
+                font-size: 11px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // ── save bar ──
+    Rectangle {
+        y: parent.height - 64px;
+        height: 64px;
+        background: white;
+        Rectangle { y: 0px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: max(20px, (parent.width - 820px) / 2);
+            padding-right: max(20px, (parent.width - 820px) / 2);
+            spacing: 12px;
+            Text {
+                text: root.status-text != "" ? root.status-text : root.dirty ? "You have unsaved changes." : "";
+                color: root.status-text == "" ? Theme.muted : root.status-ok ? Theme.green : Theme.red;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            AmberButton { width: 190px; height: 40px; text: "Save Quick Keys"; clicked => { root.save(); } }
+        }
+    }
+}

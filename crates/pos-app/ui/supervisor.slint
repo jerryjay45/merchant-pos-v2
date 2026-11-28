@@ -4,6 +4,7 @@ import { Field, OutlineButton, AmberButton, SmallButton } from "widgets.slint";
 import { ProductForm } from "product_form.slint";
 import { GroupChooser } from "group_chooser.slint";
 import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
+import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
 
 // Supervisor / manager window: areas across the top, pages inside each area, the page below.
@@ -293,6 +294,24 @@ export component SupervisorWindow inherits Window {
     callback level-search-cleared();
     callback level-prev();
     callback level-next();
+    // Quick Keys page (pos-app/src/quick_keys.rs fills these in)
+    in property <[QuickKeyRowData]> qk-keys;
+    in property <string> qk-status;
+    in property <bool> qk-status-ok;
+    in property <bool> qk-dirty;
+    callback qk-pick(int);
+    callback qk-clear(int);
+    callback qk-save();
+    // the product picker for a key (its own copy of the group chooser)
+    in property <string> qk-chooser-title;
+    in-out property <string> qk-chooser-search;
+    in property <[string]> qk-chooser-items;
+    in property <string> qk-chooser-current;
+    callback qk-chooser-searched(string);
+    callback qk-chooser-submitted();
+    callback qk-chooser-picked(int);
+    callback qk-chooser-none();
+    callback qk-chooser-cancelled();
     // Stock page (pos-app/src/stock.rs fills these in)
     in property <string> st-alert;
     in property <[StockRowData]> st-rows;
@@ -613,7 +632,18 @@ export component SupervisorWindow inherits Window {
                 pool-adjust(id) => { root.st-pool-adjust(id); }
                 pool-history(id) => { root.st-pool-history(id); }
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock")) : Rectangle {
+            if root.current-page == "quickkeys" && root.page-built : QuickKeysPage {
+                width: parent.width;
+                height: parent.height;
+                keys: root.qk-keys;
+                status-text: root.qk-status;
+                status-ok: root.qk-status-ok;
+                dirty: root.qk-dirty;
+                pick(i) => { root.qk-pick(i); }
+                clear(i) => { root.qk-clear(i); }
+                save => { root.qk-save(); }
+            }
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;
@@ -735,6 +765,22 @@ export component SupervisorWindow inherits Window {
         none => { root.chooser-none(); }
         create => { root.chooser-create(); }
         cancel => { root.chooser-cancelled(); }
+    }
+
+    if root.qk-chooser-title != "" : GroupChooser {
+        width: parent.width;
+        height: parent.height;
+        title: root.qk-chooser-title;
+        search <=> root.qk-chooser-search;
+        items: root.qk-chooser-items;
+        current: root.qk-chooser-current;
+        create-text: "";
+        error-text: "";
+        searched(t) => { root.qk-chooser-searched(t); }
+        submitted => { root.qk-chooser-submitted(); }
+        picked(i) => { root.qk-chooser-picked(i); }
+        none => { root.qk-chooser-none(); }
+        cancel => { root.qk-chooser-cancelled(); }
     }
 
     if root.confirm-title != "" : Rectangle {

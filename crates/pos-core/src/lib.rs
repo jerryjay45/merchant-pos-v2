@@ -9,6 +9,7 @@ pub mod money;
 pub mod nav;
 pub mod product;
 pub mod product_edit;
+pub mod quick_keys;
 pub mod repo;
 pub mod setup;
 pub mod stock;
@@ -37,3 +38,4 @@ pub use stock::{
     parse_qty, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
 };
+pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};

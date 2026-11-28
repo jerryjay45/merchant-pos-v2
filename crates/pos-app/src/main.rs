@@ -19,6 +19,7 @@ use slint::ComponentHandle;
 mod groups;
 mod stock;
 mod product_form;
+mod quick_keys;
 mod supervisor;
 
 slint::include_modules!();
