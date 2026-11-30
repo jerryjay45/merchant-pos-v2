@@ -9,7 +9,8 @@ use std::{
 };
 
 use pos_core::{
-    parse_qty, ConfigRepository, ListQuery, Pager, PoolRow, StockFilter, StockLevel, StockRepository, StockRow,
+    parse_qty, stock_text, stock_words, ConfigRepository, ListQuery, Pager, PoolRow, StockFilter, StockLevel, StockRepository,
+    StockRow,
     UserRepository, DEFAULT_LOW_STOCK, REASONS,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -146,7 +147,7 @@ fn show_products(win: &SupervisorWindow, s: &State, rows: &[StockRow]) {
             id: i32::try_from(r.id).unwrap_or(i32::MAX),
             name: r.name.as_str().into(),
             group: r.group.as_str().into(),
-            stock: r.stock.to_string().into(),
+            stock: stock_text(r.stock, s.threshold).into(),
             level: StockLevel::of(r.stock, s.threshold).code(),
             note: r.shared_with.as_ref().map(|g| format!("shared with {g}")).unwrap_or_default().into(),
         })
@@ -210,7 +211,7 @@ fn show_pools(win: &SupervisorWindow, s: &State, rows: &[PoolRow]) {
         .map(|p| PoolRowData {
             id: i32::try_from(p.id).unwrap_or(i32::MAX),
             name: p.name.as_str().into(),
-            stock: p.stock.to_string().into(),
+            stock: stock_text(p.stock, s.threshold).into(),
             level: StockLevel::of(p.stock, s.threshold).code(),
         })
         .collect();
@@ -310,7 +311,7 @@ impl Env {
 
     fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: i64) {
         let threshold = self.st.lock().unwrap().threshold;
-        win.set_adj_current(stock.to_string().into());
+        win.set_adj_current(stock_words(stock).into());
         win.set_adj_level(StockLevel::of(stock, threshold).code());
     }
 
@@ -362,7 +363,7 @@ impl Env {
         match result {
             Ok(change) => {
                 self.show_stock_in_dialog(win, change.after);
-                self.feedback(win, true, &change.message(delta));
+                self.feedback(win, true, &change.message());
                 win.set_adj_qty("".into()); // so a second click can't apply it twice
                 self.reload_all(win); // the lists behind the dialog follow
             }

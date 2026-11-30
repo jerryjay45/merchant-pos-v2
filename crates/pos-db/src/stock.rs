@@ -37,15 +37,15 @@ fn clean_reason(reason: &str) -> String {
     if r.is_empty() { "Other".to_string() } else { r }
 }
 
-/// Changes a variant group's pool by `delta` (never below 0) and logs what really moved.
+/// Changes a variant group's pool by `delta` (it may go below 0: oversold) and logs the change.
 fn adjust_pool_tx(conn: &Connection, group_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
     let (name, before): (String, i64) = conn
         .query_row("SELECT name, stock FROM variant_groups WHERE id = ?1", [group_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(storage)?
         .ok_or(ProductError::NotFound)?;
-    let after = (before + delta).max(0);
-    let applied = after - before;
+    let after = before + delta;
+    let applied = delta;
     if applied != 0 {
         conn.execute("UPDATE variant_groups SET stock = ?1 WHERE id = ?2", params![after, group_id]).map_err(storage)?;
         conn.execute(
@@ -179,8 +179,8 @@ impl StockRepository for ProductsDb {
             // flavours and scents share one pool: it is the group's stock that moves
             Some(g) => adjust_pool_tx(&tx, g, delta, reason, user_id)?,
             None => {
-                let after = (before + delta).max(0);
-                let applied = after - before;
+                let after = before + delta;
+                let applied = delta;
                 if applied != 0 {
                     tx.execute(
                         "UPDATE products SET stock = ?1, updated_at = datetime('now', 'localtime') WHERE id = ?2",
@@ -304,23 +304,40 @@ mod tests {
     }
 
     #[test]
-    fn adding_and_removing_stock_is_logged_and_never_goes_below_zero() {
+    fn adding_and_removing_stock_is_logged_and_may_go_below_zero() {
         let (db, _, _) = shop();
         let cola = db.stock_list(StockFilter::All, 5, &page("cola", 5, 0)).unwrap().rows[0].id;
         let c = db.adjust_product(cola, 12, "Restock", Some(7)).unwrap();
         assert_eq!((c.before, c.after, c.applied), (3, 15, 12));
-        // asking for more than is there removes what is there, and the log says so
+        // removing more than is there oversells: stock goes negative and the log says what was asked
         let c = db.adjust_product(cola, -40, "Damaged / Lost", Some(7)).unwrap();
-        assert_eq!((c.before, c.after, c.applied), (15, 0, -15));
-        assert_eq!(c.message(-40), "Only 15 were in stock: removed 15. Stock is now 0.");
-        // removing from zero changes and logs nothing
-        let c = db.adjust_product(cola, -1, "Correction", Some(7)).unwrap();
-        assert_eq!(c.applied, 0);
+        assert_eq!((c.before, c.after, c.applied), (15, -25, -40));
+        assert_eq!(c.message(), "Removed 40. Stock is now -25 (oversold by 25).");
+        // a delivery balances it again
+        let c = db.adjust_product(cola, 30, "Restock", Some(7)).unwrap();
+        assert_eq!((c.before, c.after), (-25, 5));
         let h = db.product_history(cola, 200).unwrap();
         assert_eq!(h.title, "COLA");
-        assert_eq!(h.rows.iter().map(|r| (r.change, r.reason.as_str(), r.by)).collect::<Vec<_>>(), [(-15, "Damaged / Lost", Some(7)), (12, "Restock", Some(7))]);
-        assert_eq!(db.stock_of(cola).unwrap().unwrap().stock, 0);
+        assert_eq!(
+            h.rows.iter().map(|r| (r.change, r.reason.as_str(), r.by)).collect::<Vec<_>>(),
+            [(30, "Restock", Some(7)), (-40, "Damaged / Lost", Some(7)), (12, "Restock", Some(7))]
+        );
+        assert_eq!(db.stock_of(cola).unwrap().unwrap().stock, 5);
         assert_eq!(db.adjust_product(9999, 1, "Restock", None), Err(ProductError::NotFound));
+    }
+
+    #[test]
+    fn oversold_products_count_as_out_and_come_first() {
+        let (db, _, g) = shop();
+        let water = db.stock_list(StockFilter::Out, 5, &page("water", 5, 0)).unwrap().rows[0].id;
+        db.adjust_product(water, -2, "Correction", None).unwrap();
+        db.adjust_pool(g, -9, "Correction", None).unwrap(); // pool 4 -> -5
+        assert_eq!(names(&db.stock_list(StockFilter::Out, 5, &page("", 50, 0)).unwrap()), ["WATER"]);
+        assert_eq!(db.stock_list(StockFilter::Low, 5, &page("", 50, 0)).unwrap().total, 1, "-2 is out, not low");
+        let s = db.stock_summary(5).unwrap();
+        assert_eq!((s.out, s.low, s.pools_low), (1, 1, 1));
+        assert_eq!(s.examples, ["WATER", "COLA"], "the most oversold is listed first");
+        assert_eq!(db.pool_of(g).unwrap().unwrap().stock, -5);
     }
 
     #[test]
@@ -341,7 +358,7 @@ mod tests {
         assert_eq!(db.pool_history(g, 10).unwrap().rows, hb.rows);
         // the pool itself can be adjusted directly
         let c = db.adjust_pool(g, -100, "Damaged / Lost", None).unwrap();
-        assert_eq!((c.after, c.applied), (0, -20));
+        assert_eq!((c.after, c.applied), (-80, -100));
         assert_eq!(db.adjust_pool(9999, 1, "Restock", None), Err(ProductError::NotFound));
     }
 

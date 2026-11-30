@@ -60,6 +60,22 @@ pub fn parse_qty(text: &str) -> Result<u32, String> {
     Ok(n)
 }
 
+/// Stock as the lists show it (same as the Python Stock tab): `Out` at 0, `-3 Over` when it has
+/// been oversold, `4 \u{26a0}` when low, a plain number otherwise.
+pub fn stock_text(stock: i64, threshold: i64) -> String {
+    match StockLevel::of(stock, threshold) {
+        StockLevel::Out if stock < 0 => format!("{stock} Over"),
+        StockLevel::Out => "Out".to_string(),
+        StockLevel::Low => format!("{stock} \u{26a0}"),
+        StockLevel::Ok => stock.to_string(),
+    }
+}
+
+/// Stock in a sentence or a field: `12`, or `-3 (oversold)`.
+pub fn stock_words(stock: i64) -> String {
+    if stock < 0 { format!("{stock} (oversold)") } else { stock.to_string() }
+}
+
 /// A product in the stock list. `stock` is the effective stock: a variant-group member shows the
 /// group's shared stock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +142,9 @@ impl StockSummary {
     }
 }
 
-/// What an adjustment did. Stock never goes below zero, so a removal can be smaller than asked;
-/// `applied` is what really moved (and what the history records).
+/// What an adjustment did. Stock may go below zero (oversold), like the Python app, so sales,
+/// refunds and deliveries balance: `applied` is always what was asked, and it is what the
+/// history records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StockChange {
     pub before: i64,
@@ -138,17 +155,16 @@ pub struct StockChange {
 }
 
 impl StockChange {
-    /// One line for the dialog, e.g. "Added 12. Stock is now 40." or "Only 3 were in stock: removed 3."
-    pub fn message(&self, asked: i64) -> String {
-        let shared = self.shared_with.as_ref().map(|g| format!(" (shared with {g})")).unwrap_or_default();
+    /// One line for the dialog, e.g. "Added 12. Stock is now 40." or
+    /// "Removed 10. Stock is now -7 (oversold by 7)."
+    pub fn message(&self) -> String {
         if self.applied == 0 {
-            return if asked < 0 { format!("Nothing to remove: stock is already 0{shared}.") } else { "Nothing changed.".into() };
+            return "Nothing changed.".into();
         }
-        if asked < 0 && self.applied.abs() < asked.abs() {
-            return format!("Only {} {} in stock: removed {}. Stock is now 0{shared}.", self.before, if self.before == 1 { "was" } else { "were" }, self.applied.abs());
-        }
+        let shared = self.shared_with.as_ref().map(|g| format!(" (shared with {g})")).unwrap_or_default();
         let verb = if self.applied > 0 { "Added" } else { "Removed" };
-        format!("{verb} {}. Stock is now {}{shared}.", self.applied.abs(), self.after)
+        let over = if self.after < 0 { format!(" (oversold by {})", -self.after) } else { String::new() };
+        format!("{verb} {}. Stock is now {}{over}{shared}.", self.applied.abs(), self.after)
     }
 }
 
@@ -178,7 +194,7 @@ pub trait StockRepository: Send + Sync {
     fn stock_of(&self, product_id: i64) -> Result<Option<StockRow>, StorageError>;
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError>;
     /// Adds (`delta` > 0) or removes (`delta` < 0) stock of a product, or of its variant group's pool
-    /// when it is a member. Never goes below 0; the history records what really moved.
+    /// when it is a member. Stock may go below 0 (oversold); the history records the change.
     fn adjust_product(&self, product_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
     fn adjust_pool(&self, group_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
     /// Newest first. For a variant-group member this is the group's history.
@@ -242,13 +258,24 @@ mod tests {
     #[test]
     fn change_messages() {
         let c = |before, after, applied| StockChange { before, after, applied, shared_with: None };
-        assert_eq!(c(28, 40, 12).message(12), "Added 12. Stock is now 40.");
-        assert_eq!(c(40, 30, -10).message(-10), "Removed 10. Stock is now 30.");
-        assert_eq!(c(3, 0, -3).message(-10), "Only 3 were in stock: removed 3. Stock is now 0.");
-        assert_eq!(c(1, 0, -1).message(-4), "Only 1 was in stock: removed 1. Stock is now 0.");
-        assert_eq!(c(0, 0, 0).message(-4), "Nothing to remove: stock is already 0.");
+        assert_eq!(c(28, 40, 12).message(), "Added 12. Stock is now 40.");
+        assert_eq!(c(40, 30, -10).message(), "Removed 10. Stock is now 30.");
+        assert_eq!(c(3, 0, -3).message(), "Removed 3. Stock is now 0.");
+        assert_eq!(c(3, -7, -10).message(), "Removed 10. Stock is now -7 (oversold by 7).");
+        assert_eq!(c(0, 0, 0).message(), "Nothing changed.");
         let shared = StockChange { before: 10, after: 22, applied: 12, shared_with: Some("CHIPS".into()) };
-        assert_eq!(shared.message(12), "Added 12. Stock is now 22 (shared with CHIPS).");
+        assert_eq!(shared.message(), "Added 12. Stock is now 22 (shared with CHIPS).");
+    }
+
+    #[test]
+    fn stock_as_the_lists_show_it() {
+        assert_eq!(stock_text(40, 5), "40");
+        assert_eq!(stock_text(6, 5), "6");
+        assert_eq!(stock_text(5, 5), "5 \u{26a0}");
+        assert_eq!(stock_text(1, 5), "1 \u{26a0}");
+        assert_eq!(stock_text(0, 5), "Out");
+        assert_eq!(stock_text(-3, 5), "-3 Over");
+        assert_eq!((stock_words(12).as_str(), stock_words(0).as_str(), stock_words(-3).as_str()), ("12", "0", "-3 (oversold)"));
     }
 
     #[test]

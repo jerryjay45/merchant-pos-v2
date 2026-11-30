@@ -35,7 +35,7 @@ pub use catalog::{
     MarkupGroupRow, MarkupOutcome,
 };
 pub use stock::{
-    parse_qty, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
+    parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
 };
 pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};
