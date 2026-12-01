@@ -18,12 +18,14 @@ use crate::{
 };
 
 /// (id, cost, selling price) in cents of the standalone products in a markup group. Members of
-/// alias/variant groups keep their price on that group, and cases are priced from their single.
+/// alias/variant groups keep their price on that group, and cases are priced from their single
+/// (except a case the shop enters itself, whose single follows it).
 fn standalone_in_group(conn: &Connection, group_id: i64) -> Result<Vec<(i64, i64, i64)>, StorageError> {
     let mut stmt = conn
         .prepare(
             "SELECT id, cost, selling_price FROM products
-             WHERE group_id = ?1 AND alias_group_id IS NULL AND variant_group_id IS NULL AND is_case = 0",
+             WHERE group_id = ?1 AND alias_group_id IS NULL AND variant_group_id IS NULL
+               AND (is_case = 0 OR case_master = 'case')",
         )
         .map_err(storage)?;
     let rows = stmt
@@ -135,6 +137,10 @@ impl CatalogRepository for ProductsDb {
         out.products_repriced = repriced.len() as u32;
         // A pack-discount case follows its single's price, so a repriced single reaches its cases.
         for (id, unit) in repriced {
+            // a case the single follows: its single moves with it
+            if crate::packaging::cascade_case_to_single(&tx, id)?.is_some() {
+                out.products_repriced += 1;
+            }
             for name in cascade_single(&tx, id, unit, case_profit_pct)? {
                 if !out.cases_repriced.contains(&name) {
                     out.cases_repriced.push(name);
@@ -343,7 +349,7 @@ mod tests {
         let single = db.add(&write("S", "COLA", 100, 125, Some(g)), 0.10).unwrap();
         let case = |barcode: &str, name: &str, mode| {
             let mut w = write(barcode, name, 0, 0, None);
-            w.case = Some(CaseSetting { link: Some(CaseLink::Product(single)), units: 12, mode });
+            w.case = Some(CaseSetting::new(Some(CaseLink::Product(single)), 12, mode));
             db.add(&w, 0.10).unwrap();
         };
         case("PK", "PACK CASE", PriceMode::PackDiscount { percent: 10.0 });
@@ -391,7 +397,7 @@ mod tests {
         let single = db.add(&write("S", "COLA", 100, 180, None), 0.10).unwrap();
         let add_case = |barcode: &str, name: &str, link: Option<CaseLink>, mode, cost: i64, price: i64| {
             let mut w = write(barcode, name, cost, price, None);
-            w.case = Some(CaseSetting { link, units: 12, mode });
+            w.case = Some(CaseSetting::new(link, 12, mode));
             db.add(&w, 0.10).unwrap();
         };
         add_case("M", "MARKUP CASE", Some(CaseLink::Product(single)), PriceMode::Markup, 0, 0);

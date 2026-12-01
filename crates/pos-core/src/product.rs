@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::{
     discount::DiscountLevel,
+    packaging::{JoinGroup, JoinPreview, PackInfo, Packaging, PackagingOutcome},
     product_edit::{Group, GroupKind, PriceGroup, ProductDetail, ProductError, ProductWrite, UpdateOutcome},
     repo::StorageError,
 };
@@ -92,6 +93,14 @@ pub trait ProductRepository: Send + Sync {
     /// member follows, the group being authoritative). Changing a cost recalculates the case
     /// products linked to the product or the group (`case_profit_pct`, default 10 %).
     fn update(&self, id: i64, product: &ProductWrite, case_profit_pct: f64) -> Result<UpdateOutcome, ProductError>;
+    /// Adds (`id` None) or edits a product and applies `packaging` in ONE transaction: either
+    /// everything is saved or nothing is. With no packaging it is `add` / `update`.
+    fn save(&self, id: Option<i64>, product: &ProductWrite, packaging: Option<&Packaging>, case_profit_pct: f64) -> Result<PackagingOutcome, ProductError>;
+    /// What "the group takes over" would change for a single cut from a case, without changing
+    /// anything: `group` is the alias or variant group it would join.
+    fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError>;
+    /// How a product sits in a case/single pair.
+    fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError>;
     /// Returns false when the product doesn't exist.
     fn delete(&self, id: i64) -> Result<bool, StorageError>;
 }
@@ -120,6 +129,15 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn update(&self, id: i64, p: &ProductWrite, pct: f64) -> Result<UpdateOutcome, ProductError> {
         (**self).update(id, p, pct)
+    }
+    fn save(&self, id: Option<i64>, p: &ProductWrite, k: Option<&Packaging>, pct: f64) -> Result<PackagingOutcome, ProductError> {
+        (**self).save(id, p, k, pct)
+    }
+    fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, pct: f64) -> Result<JoinPreview, ProductError> {
+        (**self).preview_join_group(single_id, group, join, pct)
+    }
+    fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError> {
+        (**self).pack_info(id)
     }
     fn delete(&self, id: i64) -> Result<bool, StorageError> {
         (**self).delete(id)

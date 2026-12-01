@@ -4,14 +4,15 @@
 use std::{path::Path, sync::Mutex};
 
 use pos_core::{
-    case_pricing::{follows_unit, price_case, CaseLink, CaseSetting, PriceMode, Unit},
+    case_pricing::{follows_unit, price_case, CaseLink, CaseSetting, Master, PriceMode, SingleMode, Unit},
     discount::{DiscountLevel, DiscountSetting, SlotSetting, SlotSource},
     money::to_cents,
+    packaging::{JoinGroup, JoinPreview, PackInfo, Packaging, PackagingOutcome},
     product::{Membership, ProductPage, ProductQuery, ProductRepository, ProductRow},
     product_edit::{Group, GroupKind, GroupSync, PriceGroup, ProductDetail, ProductError, ProductWrite, UpdateOutcome},
     repo::StorageError,
 };
-use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Transaction};
 
 use crate::{configure, storage};
 
@@ -91,6 +92,11 @@ const EXTRA_PRODUCT_COLUMNS: &[(&str, &str)] = &[
     // case pricing: NULL mode = markup (what the Python app does for every case)
     ("case_price_mode", "TEXT DEFAULT NULL"),
     ("pack_discount_pct", "REAL DEFAULT NULL"),
+    // which side of a case/single pair sets the price (docs/packaging.md): NULL = the single does,
+    // 'case' = the case does and the single follows it (cost / units, then a premium or a typed price)
+    ("case_master", "TEXT DEFAULT NULL"),
+    ("single_price_mode", "TEXT DEFAULT NULL"),
+    ("single_premium_pct", "REAL DEFAULT NULL"),
 ];
 
 /// Adds the extra columns that are missing. Safe to run on every start.
@@ -110,7 +116,8 @@ fn migrate(conn: &Connection) -> Result<(), StorageError> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_products_markup_group ON products(group_id);
          CREATE INDEX IF NOT EXISTS idx_products_discount1    ON products(discount_level1_id);
-         CREATE INDEX IF NOT EXISTS idx_products_discount2    ON products(discount_level2_id);",
+         CREATE INDEX IF NOT EXISTS idx_products_discount2    ON products(discount_level2_id);
+         CREATE INDEX IF NOT EXISTS idx_products_stock        ON products(stock);",
     )
     .map_err(storage)?;
     Ok(())
@@ -128,7 +135,7 @@ pub(crate) fn like_literal(text: &str) -> String {
 
 /// SQL starting with ` AND ` plus its parameters: a case-insensitive substring match on barcode,
 /// name, alias-group name and variant-group name.
-fn search_clause(conn: &Connection, search: &str) -> (String, Vec<Value>) {
+pub(crate) fn search_clause(conn: &Connection, search: &str) -> (String, Vec<Value>) {
     let text = search.to_lowercase();
     let like = like_literal(&text);
     if text.chars().count() >= 3 && fts_available(conn) {
@@ -279,25 +286,7 @@ impl ProductRepository for ProductsDb {
     fn add(&self, p: &ProductWrite, case_profit_pct: f64) -> Result<i64, ProductError> {
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
-        let mut p = p.clone();
-        derive_case(&tx, &mut p, case_profit_pct, None)?;
-        tx.execute(
-            "INSERT INTO products (barcode, name, cost, selling_price, group_id, alias_group_id, variant_group_id, gct_applicable,
-                                   discount_level1_id, inline_discount1_qty, inline_discount1_pct, discount1_starts, discount1_ends,
-                                   discount_level2_id, inline_discount2_qty, inline_discount2_pct, discount2_starts, discount2_ends,
-                                   discount_stack,
-                                   is_case, case_qty, case_product_id, case_variant_group_id, case_price_mode, pack_discount_pct)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
-            params_from_iter(product_values(&p)),
-        )
-        .map_err(|e| write_error(e, &p.barcode))?;
-        let id = tx.last_insert_rowid();
-        // Joining a group that has no price yet: this product sets it.
-        if let Some((kind, gid)) = target_group(&p) {
-            if group_row(&tx, kind, gid).map_err(storage)?.is_some_and(|(_, cost)| cost == 0) {
-                push_to_group(&tx, kind, gid, p.cost_cents, p.price_cents).map_err(storage)?;
-            }
-        }
+        let id = add_tx(&tx, p, case_profit_pct)?;
         tx.commit().map_err(storage)?;
         Ok(id)
     }
@@ -305,68 +294,154 @@ impl ProductRepository for ProductsDb {
     fn update(&self, id: i64, p: &ProductWrite, case_profit_pct: f64) -> Result<UpdateOutcome, ProductError> {
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
-        let before = get_detail(&tx, id).map_err(storage)?.ok_or(ProductError::NotFound)?;
-        let mut p = p.clone();
-        derive_case(&tx, &mut p, case_profit_pct, Some(id))?;
-        let p = &p;
-        tx.execute(
-            "UPDATE products SET barcode = ?1, name = ?2, cost = ?3, selling_price = ?4, group_id = ?5,
-                    alias_group_id = ?6, variant_group_id = ?7, gct_applicable = ?8,
-                    discount_level1_id = ?9, inline_discount1_qty = ?10, inline_discount1_pct = ?11,
-                    discount1_starts = ?12, discount1_ends = ?13,
-                    discount_level2_id = ?14, inline_discount2_qty = ?15, inline_discount2_pct = ?16,
-                    discount2_starts = ?17, discount2_ends = ?18, discount_stack = ?19,
-                    is_case = ?20, case_qty = ?21, case_product_id = ?22, case_variant_group_id = ?23,
-                    case_price_mode = ?24, pack_discount_pct = ?25,
-                    updated_at = datetime('now', 'localtime')
-             WHERE id = ?26",
-            params_from_iter(product_values(p).into_iter().chain([Value::Integer(id)])),
-        )
-        .map_err(|e| write_error(e, &p.barcode))?;
-
-        let mut out = UpdateOutcome::default();
-        let cost_changed = before.cost_cents != p.cost_cents;
-
-        // The group is authoritative: a member's changed cost (or markup group) is pushed up to it.
-        // Joining a group instead leaves a priced group alone (the product follows it).
-        if let Some((kind, gid)) = target_group(p) {
-            if let Some((name, group_cost)) = group_row(&tx, kind, gid).map_err(storage)? {
-                let was_member = match kind {
-                    GroupKind::Alias => before.alias_group_id == Some(gid),
-                    GroupKind::Variant => before.variant_group_id == Some(gid),
-                };
-                let push = if was_member { cost_changed || before.group_id != p.group_id } else { group_cost == 0 };
-                if push {
-                    push_to_group(&tx, kind, gid, p.cost_cents, p.price_cents).map_err(storage)?;
-                    out.group_sync = Some(GroupSync { group_name: name, cost_cents: p.cost_cents, price_cents: p.price_cents });
-                    out.repriced_cases.extend(match kind {
-                        GroupKind::Alias => cascade_alias_group(&tx, gid, case_profit_pct),
-                        GroupKind::Variant => cascade_variant_group(&tx, gid, case_profit_pct),
-                    }?);
-                }
-            }
-        }
-        // A changed cost or price of a single product flows to the cases made of it. What counts is
-        // the product's effective numbers after the save (a group member follows its group).
-        if p.case.is_none() {
-            let after = get_detail(&tx, id).map_err(storage)?.ok_or(ProductError::NotFound)?;
-            if before.cost_cents != after.cost_cents || before.price_cents != after.price_cents {
-                let unit = Unit { cost_cents: after.cost_cents, price_cents: after.price_cents };
-                for name in cascade_single(&tx, id, unit, case_profit_pct)? {
-                    if !out.repriced_cases.contains(&name) {
-                        out.repriced_cases.push(name);
-                    }
-                }
-            }
-        }
+        let out = update_tx(&tx, id, p, case_profit_pct, false)?;
         tx.commit().map_err(storage)?;
         Ok(out)
+    }
+
+    fn save(&self, id: Option<i64>, p: &ProductWrite, packaging: Option<&Packaging>, case_profit_pct: f64) -> Result<PackagingOutcome, ProductError> {
+        crate::packaging::save(self, id, p, packaging, case_profit_pct)
+    }
+
+    fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::packaging::preview_join_group(&conn, single_id, group, join, case_profit_pct)
+    }
+
+    fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::packaging::pack_info(&conn, id)
     }
 
     fn delete(&self, id: i64) -> Result<bool, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         conn.execute("DELETE FROM products WHERE id = ?1", [id]).map(|n| n > 0).map_err(storage)
     }
+}
+
+/// Adds a product inside an open transaction (see `ProductRepository::add`).
+pub(crate) fn add_tx(tx: &Transaction, p: &ProductWrite, case_profit_pct: f64) -> Result<i64, ProductError> {
+    let mut p = p.clone();
+    derive_case(tx, &mut p, case_profit_pct, None)?;
+    tx.execute(
+        "INSERT INTO products (barcode, name, cost, selling_price, group_id, alias_group_id, variant_group_id, gct_applicable,
+                               discount_level1_id, inline_discount1_qty, inline_discount1_pct, discount1_starts, discount1_ends,
+                               discount_level2_id, inline_discount2_qty, inline_discount2_pct, discount2_starts, discount2_ends,
+                               discount_stack,
+                               is_case, case_qty, case_product_id, case_variant_group_id, case_price_mode, pack_discount_pct,
+                               case_master, single_price_mode, single_premium_pct)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+        params_from_iter(product_values(&p)),
+    )
+    .map_err(|e| write_error(e, &p.barcode))?;
+    let id = tx.last_insert_rowid();
+    // Joining a group that has no price yet: this product sets it.
+    if let Some((kind, gid)) = target_group(&p) {
+        if group_row(&tx, kind, gid).map_err(storage)?.is_some_and(|(_, cost)| cost == 0) {
+            push_to_group(&tx, kind, gid, p.cost_cents, p.price_cents).map_err(storage)?;
+        }
+    }
+    Ok(id)
+}
+
+/// Saves an edit inside an open transaction (see `ProductRepository::update`).
+/// `allow_follower_group`: a single cut from a case may be put in a group (only by `JoinGroup`,
+/// which hands the case over to the group in the same transaction).
+pub(crate) fn update_tx(tx: &Transaction, id: i64, p: &ProductWrite, case_profit_pct: f64, allow_follower_group: bool) -> Result<UpdateOutcome, ProductError> {
+    let before = get_detail(tx, id).map_err(storage)?.ok_or(ProductError::NotFound)?;
+    // A single cut from a case takes its cost and price from the case, not from the form.
+    let follows = crate::packaging::case_this_follows(tx, id)?;
+    if let (Some((case_name, _)), Some(_)) = (&follows, target_group(p)) {
+        let in_that_group = target_group(p).is_some_and(|(k, g)| match k {
+            GroupKind::Alias => before.alias_group_id == Some(g),
+            GroupKind::Variant => before.variant_group_id == Some(g),
+        });
+        if !allow_follower_group && !in_that_group {
+            return Err(ProductError::Invalid(format!(
+                "{} follows the case {case_name}, so it can't be put in an alias or variant group.",
+                before.name
+            )));
+        }
+    }
+    let kept: Option<(f64, f64)> = match follows {
+        Some(_) => tx
+            .query_row("SELECT cost, selling_price FROM products WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(storage)?,
+        None => None,
+    };
+    let mut p = p.clone();
+    derive_case(tx, &mut p, case_profit_pct, Some(id))?;
+    let p = &p;
+    tx.execute(
+        "UPDATE products SET barcode = ?1, name = ?2, cost = ?3, selling_price = ?4, group_id = ?5,
+                alias_group_id = ?6, variant_group_id = ?7, gct_applicable = ?8,
+                discount_level1_id = ?9, inline_discount1_qty = ?10, inline_discount1_pct = ?11,
+                discount1_starts = ?12, discount1_ends = ?13,
+                discount_level2_id = ?14, inline_discount2_qty = ?15, inline_discount2_pct = ?16,
+                discount2_starts = ?17, discount2_ends = ?18, discount_stack = ?19,
+                is_case = ?20, case_qty = ?21, case_product_id = ?22, case_variant_group_id = ?23,
+                case_price_mode = ?24, pack_discount_pct = ?25,
+                case_master = ?26, single_price_mode = ?27, single_premium_pct = ?28,
+                updated_at = datetime('now', 'localtime')
+         WHERE id = ?29",
+        params_from_iter(product_values(p).into_iter().chain([Value::Integer(id)])),
+    )
+    .map_err(|e| write_error(e, &p.barcode))?;
+    if let Some((cost, price)) = kept {
+        // put back the exact numbers (the single's cost has four decimals; the form shows cents)
+        tx.execute("UPDATE products SET cost = ?1, selling_price = ?2 WHERE id = ?3", params![cost, price, id]).map_err(storage)?;
+    }
+
+    let mut out = UpdateOutcome::default();
+    let cost_changed = before.cost_cents != p.cost_cents;
+
+    // The group is authoritative: a member's changed cost (or markup group) is pushed up to it.
+    // Joining a group instead leaves a priced group alone (the product follows it).
+    if let Some((kind, gid)) = target_group(p) {
+        if let Some((name, group_cost)) = group_row(tx, kind, gid).map_err(storage)? {
+            let was_member = match kind {
+                GroupKind::Alias => before.alias_group_id == Some(gid),
+                GroupKind::Variant => before.variant_group_id == Some(gid),
+            };
+            let push = if was_member { cost_changed || before.group_id != p.group_id } else { group_cost == 0 };
+            if push {
+                push_to_group(tx, kind, gid, p.cost_cents, p.price_cents).map_err(storage)?;
+                out.group_sync = Some(GroupSync { group_name: name, cost_cents: p.cost_cents, price_cents: p.price_cents });
+                out.repriced_cases.extend(match kind {
+                    GroupKind::Alias => cascade_alias_group(tx, gid, case_profit_pct),
+                    GroupKind::Variant => cascade_variant_group(tx, gid, case_profit_pct),
+                }?);
+            }
+        }
+    }
+    // A case: keep what is linked to it in step.
+    if let Some(case) = &p.case {
+        if let Some(CaseLink::Product(single)) = case.link {
+            crate::packaging::check_pair(tx, Some(id), single, case.master)?;
+            if case.master == Master::Case {
+                out.repriced_single = crate::packaging::cascade_case_to_single(tx, id)?;
+            }
+        }
+    }
+    // A changed cost or price of a single product flows to the cases made of it. What counts is
+    // the product's effective numbers after the save (a group member follows its group).
+    if p.case.is_none() && follows_is_none(&kept) {
+        let after = get_detail(tx, id).map_err(storage)?.ok_or(ProductError::NotFound)?;
+        if before.cost_cents != after.cost_cents || before.price_cents != after.price_cents {
+            let unit = Unit { cost_cents: after.cost_cents, price_cents: after.price_cents };
+            for name in cascade_single(tx, id, unit, case_profit_pct)? {
+                if !out.repriced_cases.contains(&name) {
+                    out.repriced_cases.push(name);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn follows_is_none(kept: &Option<(f64, f64)>) -> bool {
+    kept.is_none()
 }
 
 fn opt_int(v: Option<i64>) -> Value {
@@ -406,7 +481,7 @@ pub(crate) fn dollars(cents: i64) -> f64 {
     cents as f64 / 100.0
 }
 
-fn group_table(kind: GroupKind) -> &'static str {
+pub(crate) fn group_table(kind: GroupKind) -> &'static str {
     match kind {
         GroupKind::Alias => "alias_groups",
         GroupKind::Variant => "variant_groups",
@@ -414,7 +489,7 @@ fn group_table(kind: GroupKind) -> &'static str {
 }
 
 /// The alias or variant group a write puts the product in (never both; core refuses that).
-fn target_group(p: &ProductWrite) -> Option<(GroupKind, i64)> {
+pub(crate) fn target_group(p: &ProductWrite) -> Option<(GroupKind, i64)> {
     match (p.alias_group_id, p.variant_group_id) {
         (Some(g), _) => Some((GroupKind::Alias, g)),
         (None, Some(g)) => Some((GroupKind::Variant, g)),
@@ -423,7 +498,7 @@ fn target_group(p: &ProductWrite) -> Option<(GroupKind, i64)> {
 }
 
 /// (name, cost in cents) of a group.
-fn group_row(conn: &Connection, kind: GroupKind, id: i64) -> rusqlite::Result<Option<(String, i64)>> {
+pub(crate) fn group_row(conn: &Connection, kind: GroupKind, id: i64) -> rusqlite::Result<Option<(String, i64)>> {
     conn.query_row(&format!("SELECT name, cost FROM {} WHERE id = ?1", group_table(kind)), [id], |r| {
         Ok((r.get::<_, String>(0)?, to_cents(r.get::<_, f64>(1)?)))
     })
@@ -476,7 +551,7 @@ pub(crate) fn cases_where(conn: &Connection, filter: &str, arg: i64) -> Result<V
     let mut stmt = conn
         .prepare(&format!(
             "SELECT id, name, case_qty, case_price_mode, pack_discount_pct, cost, selling_price
-             FROM products WHERE is_case = 1 AND {filter}"
+             FROM products WHERE is_case = 1 AND COALESCE(case_master, 'single') <> 'case' AND {filter}"
         ))
         .map_err(storage)?;
     let rows = stmt
@@ -502,7 +577,7 @@ pub(crate) fn cases_where_all(conn: &Connection) -> Result<Vec<(CaseRow, Option<
         .prepare(
             "SELECT id, name, case_qty, case_price_mode, pack_discount_pct, cost, selling_price,
                     case_product_id, case_variant_group_id
-             FROM products WHERE is_case = 1",
+             FROM products WHERE is_case = 1 AND COALESCE(case_master, 'single') <> 'case'",
         )
         .map_err(storage)?;
     let rows = stmt
@@ -581,6 +656,9 @@ pub(crate) fn cascade_single(conn: &Connection, product_id: i64, unit: Unit, pct
 /// the typed numbers.
 fn derive_case(conn: &Connection, w: &mut ProductWrite, pct: f64, own_id: Option<i64>) -> Result<(), ProductError> {
     let Some(case) = w.case.clone() else { return Ok(()) };
+    if case.master == Master::Case {
+        return Ok(()); // the shop types this case's cost and price; the single follows it
+    }
     let Some(link) = case.link else { return Ok(()) };
     let unit = match link {
         CaseLink::Product(pid) => {
@@ -606,6 +684,7 @@ fn derive_case(conn: &Connection, w: &mut ProductWrite, pct: f64, own_id: Option
             if is_case {
                 return Err(ProductError::Invalid("A case can't be made of another case.".into()));
             }
+            crate::packaging::check_pair(conn, own_id, pid, Master::Single)?;
             w.group_id = group_id;
             Unit { cost_cents: cost, price_cents: price }
         }
@@ -622,7 +701,27 @@ fn derive_case(conn: &Connection, w: &mut ProductWrite, pct: f64, own_id: Option
     Ok(())
 }
 
-/// The 25 values of `products` that the Rust app writes, in the order INSERT and UPDATE list them.
+/// The two discount tiers as written. A case of a variant group with no discount of its own
+/// FOLLOWS the group's discount when all six discount columns are NULL; "custom, and none" is
+/// stored as a zero rule (min qty 0, 0 %), exactly like the Python app, so the two can be told apart.
+fn discount_slots(p: &ProductWrite) -> ([Value; 5], [Value; 5]) {
+    let nulls = || [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null];
+    if let Some(c) = &p.case {
+        if matches!(c.link, Some(CaseLink::VariantGroup(_))) {
+            if p.discounts.slot1.is_none() && p.discounts.slot2.is_none() {
+                // no discount of its own: either it follows the group's, or it is "custom, and none"
+                return if c.follow_group_discount {
+                    (nulls(), nulls())
+                } else {
+                    ([Value::Null, Value::Integer(0), Value::Real(0.0), Value::Null, Value::Null], nulls())
+                };
+            }
+        }
+    }
+    (slot_values(&p.discounts.slot1), slot_values(&p.discounts.slot2))
+}
+
+/// The 28 values of `products` that the Rust app writes, in the order INSERT and UPDATE list them.
 fn product_values(p: &ProductWrite) -> Vec<Value> {
     let mut v = vec![
         Value::Text(p.barcode.clone()),
@@ -634,34 +733,48 @@ fn product_values(p: &ProductWrite) -> Vec<Value> {
         opt_int(p.variant_group_id),
         Value::Integer(p.gct as i64),
     ];
-    v.extend(slot_values(&p.discounts.slot1));
-    v.extend(slot_values(&p.discounts.slot2));
+    let (slot1, slot2) = discount_slots(p);
+    v.extend(slot1);
+    v.extend(slot2);
     v.push(Value::Integer(p.discounts.stack as i64));
     v.extend(case_values(&p.case));
     v
 }
 
-/// is_case, case_qty, case_product_id, case_variant_group_id, case_price_mode, pack_discount_pct.
+/// is_case, case_qty, case_product_id, case_variant_group_id, case_price_mode, pack_discount_pct,
+/// case_master, single_price_mode, single_premium_pct.
 /// A markup case stores no mode (NULL), exactly like the cases the Python app writes.
-fn case_values(case: &Option<CaseSetting>) -> [Value; 6] {
+fn case_values(case: &Option<CaseSetting>) -> [Value; 9] {
     let Some(c) = case else {
-        return [Value::Integer(0), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null];
+        return [Value::Integer(0), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null];
     };
     let (product, group) = match c.link {
         Some(CaseLink::Product(id)) => (Value::Integer(id), Value::Null),
         Some(CaseLink::VariantGroup(id)) => (Value::Null, Value::Integer(id)),
         None => (Value::Null, Value::Null),
     };
-    let (mode, pct) = match c.mode {
-        PriceMode::Markup => (Value::Null, Value::Null),
-        PriceMode::PackDiscount { percent } => (Value::Text("pack_discount".into()), Value::Real(percent)),
-        PriceMode::Manual => (Value::Text("manual".into()), Value::Null),
+    let (mode, pct) = match (c.master, c.mode) {
+        (Master::Case, _) | (_, PriceMode::Markup) => (Value::Null, Value::Null),
+        (_, PriceMode::PackDiscount { percent }) => (Value::Text("pack_discount".into()), Value::Real(percent)),
+        (_, PriceMode::Manual) => (Value::Text("manual".into()), Value::Null),
     };
-    [Value::Integer(1), Value::Integer(i64::from(c.units)), product, group, mode, pct]
+    let (master, single_mode, premium) = match (c.master, c.single_mode) {
+        (Master::Single, _) => (Value::Null, Value::Null, Value::Null),
+        (Master::Case, SingleMode::Follow { premium_pct }) => (Value::Text("case".into()), Value::Text("follow".into()), Value::Real(premium_pct)),
+        (Master::Case, SingleMode::Manual) => (Value::Text("case".into()), Value::Text("manual".into()), Value::Null),
+    };
+    [Value::Integer(1), Value::Integer(i64::from(c.units)), product, group, mode, pct, master, single_mode, premium]
+}
+
+pub(crate) fn single_mode_from_columns(mode: Option<String>, pct: Option<f64>) -> SingleMode {
+    match mode.as_deref() {
+        Some("manual") => SingleMode::Manual,
+        _ => SingleMode::Follow { premium_pct: pct.unwrap_or(0.0) },
+    }
 }
 
 /// A UNIQUE failure on the barcode becomes its own error so the form can say so.
-fn write_error(e: rusqlite::Error, barcode: &str) -> ProductError {
+pub(crate) fn write_error(e: rusqlite::Error, barcode: &str) -> ProductError {
     if let rusqlite::Error::SqliteFailure(f, msg) = &e {
         let unique_barcode = f.code == rusqlite::ErrorCode::ConstraintViolation
             && msg.as_deref().is_some_and(|m| m.contains("UNIQUE") && m.contains("barcode"));
@@ -672,7 +785,7 @@ fn write_error(e: rusqlite::Error, barcode: &str) -> ProductError {
     ProductError::Storage(storage(e))
 }
 
-fn get_detail(conn: &Connection, id: i64) -> rusqlite::Result<Option<ProductDetail>> {
+pub(crate) fn get_detail(conn: &Connection, id: i64) -> rusqlite::Result<Option<ProductDetail>> {
     conn.query_row(
         "SELECT p.id, p.barcode, p.name, p.group_id,
                 COALESCE(vg.cost, ag.cost, p.cost), COALESCE(vg.selling_price, ag.selling_price, p.selling_price),
@@ -680,7 +793,8 @@ fn get_detail(conn: &Connection, id: i64) -> rusqlite::Result<Option<ProductDeta
                 p.discount_level1_id, p.inline_discount1_qty, p.inline_discount1_pct, p.discount1_starts, p.discount1_ends,
                 p.discount_level2_id, p.inline_discount2_qty, p.inline_discount2_pct, p.discount2_starts, p.discount2_ends,
                 p.discount_stack,
-                p.case_qty, p.case_product_id, p.case_variant_group_id, p.case_price_mode, p.pack_discount_pct
+                p.case_qty, p.case_product_id, p.case_variant_group_id, p.case_price_mode, p.pack_discount_pct,
+                p.case_master, p.single_price_mode, p.single_premium_pct
          FROM products p
          LEFT JOIN alias_groups   ag ON ag.id = p.alias_group_id
          LEFT JOIN variant_groups vg ON vg.id = p.variant_group_id
@@ -720,7 +834,17 @@ fn get_detail(conn: &Connection, id: i64) -> rusqlite::Result<Option<ProductDeta
                     if link.is_none() && matches!(mode, PriceMode::PackDiscount { .. }) {
                         mode = PriceMode::Manual; // its single product was deleted
                     }
-                    Some(CaseSetting { link, units: r.get::<_, Option<i64>>(23)?.unwrap_or(1).max(1) as u32, mode })
+                    let master = if r.get::<_, Option<String>>(28)?.as_deref() == Some("case") { Master::Case } else { Master::Single };
+                    // all six discount columns empty: a case of a variant group takes the group's discount
+                    let no_discount_columns = [12usize, 13, 14, 17, 18, 19].iter().all(|&i| r.get_ref(i).map(|v| v == rusqlite::types::ValueRef::Null).unwrap_or(false));
+                    Some(CaseSetting {
+                        link,
+                        units: r.get::<_, Option<i64>>(23)?.unwrap_or(1).max(1) as u32,
+                        mode: if master == Master::Case { PriceMode::Markup } else { mode },
+                        master,
+                        single_mode: single_mode_from_columns(r.get(29)?, r.get(30)?),
+                        follow_group_discount: matches!(link, Some(CaseLink::VariantGroup(_))) && no_discount_columns,
+                    })
                 } else {
                     None
                 },
@@ -968,7 +1092,7 @@ mod tests {
 
     fn case_write(barcode: &str, name: &str, link: Option<CaseLink>, units: u32, mode: PriceMode) -> ProductWrite {
         let mut w = write(barcode, name, 0, 0, None);
-        w.case = Some(CaseSetting { link, units, mode });
+        w.case = Some(CaseSetting::new(link, units, mode));
         w
     }
 
@@ -989,7 +1113,7 @@ mod tests {
         let id = db.add(&case_write("111C", "COLA CASE", Some(CaseLink::Product(s)), 12, PriceMode::Markup), 0.10).unwrap();
         assert_eq!(stored(&db, "111C"), (12.0, 13.2)); // 12 x $1.00, +10 %
         let c = db.get(id).unwrap().unwrap();
-        assert_eq!(c.case, Some(CaseSetting { link: Some(CaseLink::Product(s)), units: 12, mode: PriceMode::Markup }));
+        assert_eq!(c.case, Some(CaseSetting::new(Some(CaseLink::Product(s)), 12, PriceMode::Markup)));
         assert_eq!((c.membership.clone(), c.group_id), (Membership::Case, Some(1)), "takes the single's markup group");
         // a markup case stores no mode, like the Python app's cases
         let mode: Option<String> = db.with_conn(|c| c.query_row("SELECT case_price_mode FROM products WHERE id=?1", [id], |r| r.get(0))).unwrap();

@@ -426,7 +426,19 @@ impl Env {
             .parse::<u32>()
             .map_err(|_| "Enter how many units are in the case, like 12.".to_string())?;
         let mode = if link.is_some() { self.read_case_mode(win)? } else { PriceMode::Markup };
-        Ok(Some(CaseSetting { link, units, mode }))
+        let mut case = CaseSetting::new(link, units, mode);
+        // What this form does not edit yet is kept as loaded: which side is the master, how the
+        // single is priced, and whether a variant group's case follows the group's discount.
+        let old = self.form.borrow().editing.as_ref().and_then(|d| d.case.clone());
+        match &old {
+            Some(old) if old.link == link => {
+                case.master = old.master;
+                case.single_mode = old.single_mode;
+                case.follow_group_discount = old.follow_group_discount;
+            }
+            _ => case.follow_group_discount = matches!(link, Some(CaseLink::VariantGroup(_))),
+        }
+        Ok(Some(case))
     }
 
     /// Live cost, price and explanation for a case linked to a single product or variant group.

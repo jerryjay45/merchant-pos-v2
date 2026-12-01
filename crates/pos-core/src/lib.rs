@@ -8,9 +8,12 @@ pub mod discount;
 pub mod money;
 pub mod nav;
 pub mod product;
+pub mod packaging;
 pub mod product_edit;
+pub mod quick_keys;
 pub mod repo;
 pub mod setup;
+pub mod stock;
 pub mod user;
 
 pub use auth::{check_session_gate, new_password_hash, verify_password, AuthError, AuthService};
@@ -27,8 +30,19 @@ pub use product_edit::{
 pub use discount::{
     apply_discount, fmt_percent, parse_date, AppliedDiscount, DiscountLevel, DiscountSetting, Rule, SlotSetting, SlotSource,
 };
-pub use case_pricing::{follows_unit, price_case, savings_cents, CaseLink, CaseSetting, PriceMode, Unit};
+pub use case_pricing::{
+    follows_unit, follows_unit_f, price_case, price_case_f, price_single_f, round_cost, round_money, savings_cents, CaseLink, CaseSetting,
+    Master, PriceMode, SingleMode, Unit, MAX_PREMIUM,
+};
+pub use packaging::{
+    clean_code, JoinGroup, JoinPreview, NewCase, NewGroupCase, NewSingle, PackInfo, PackProduct, PackRole, Packaging, PackagingOutcome,
+};
 pub use catalog::{
     clean_group_name, markup_text, parse_level, parse_markup_percent, CatalogRepository, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange,
     MarkupGroupRow, MarkupOutcome,
 };
+pub use stock::{
+    parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
+    DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
+};
+pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};

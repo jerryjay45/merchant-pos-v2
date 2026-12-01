@@ -95,6 +95,15 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
+/// Opens the Yes/No box; `action` runs if the user says yes.
+pub fn ask(win: &SupervisorWindow, slot: &ConfirmSlot, title: &str, msg: &str, button: &str, action: Box<dyn FnOnce(&SupervisorWindow)>) {
+    *slot.borrow_mut() = Some(action);
+    win.set_confirm_message(msg.into());
+    win.set_confirm_button(button.into());
+    win.set_confirm_cancel_visible(true);
+    win.set_confirm_title(title.into()); // set last: a non-empty title opens the box
+}
+
 fn plural(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -252,6 +261,11 @@ impl Page {
     pub fn load(&self, win: &SupervisorWindow) {
         self.0.open(win);
     }
+
+    /// Are there edits that were never saved? (Asked before logging out.)
+    pub fn is_dirty(&self) -> bool {
+        self.0.st.lock().unwrap().is_dirty()
+    }
 }
 
 impl Env {
@@ -299,11 +313,7 @@ impl Env {
     }
 
     fn ask(&self, win: &SupervisorWindow, title: &str, msg: &str, button: &str, action: Box<dyn FnOnce(&SupervisorWindow)>) {
-        *self.slot.borrow_mut() = Some(action);
-        win.set_confirm_message(msg.into());
-        win.set_confirm_button(button.into());
-        win.set_confirm_cancel_visible(true);
-        win.set_confirm_title(title.into()); // set last: a non-empty title opens the box
+        ask(win, &self.slot, title, msg, button, action);
     }
 
     // ── groups ──

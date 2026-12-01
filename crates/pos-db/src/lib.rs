@@ -3,7 +3,11 @@
 //! so the Rust app can be pointed at an existing data folder.
 
 mod catalog;
+mod packaging;
+#[cfg(test)]
+mod packaging_tests;
 mod products;
+mod stock;
 pub use products::ProductsDb;
 
 use std::{path::Path, sync::Mutex};
@@ -84,6 +88,21 @@ impl UsersDb {
 }
 
 impl UserRepository for UsersDb {
+    fn full_names(&self, ids: &[i64]) -> Result<Vec<(i64, String)>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().map_err(storage)?;
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT id, full_name FROM users WHERE id IN ({marks})")).map_err(storage)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(ids.iter()), |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)?;
+        Ok(rows)
+    }
+
     fn find_by_username(&self, username: &str) -> Result<Option<UserRecord>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         let row = conn
@@ -179,7 +198,12 @@ CREATE TABLE IF NOT EXISTS settings (
     key     TEXT PRIMARY KEY,
     value   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS quick_keys (
+    slot        INTEGER PRIMARY KEY,   -- 1-8 (F1 = 1 ... F8 = 8)
+    product_id  INTEGER DEFAULT NULL   -- soft reference to products.db, looked up live
+);
 INSERT OR IGNORE INTO business (id) VALUES (1);
+INSERT OR IGNORE INTO quick_keys (slot) VALUES (1), (2), (3), (4), (5), (6), (7), (8);
 ";
 
 pub struct ConfigDb {
@@ -199,6 +223,36 @@ impl ConfigDb {
         configure(&conn)?;
         conn.execute_batch(CONFIG_SCHEMA).map_err(storage)?;
         Ok(Self { conn: Mutex::new(conn) })
+    }
+}
+
+impl pos_core::QuickKeyRepository for ConfigDb {
+    fn quick_key_ids(&self) -> Result<Vec<Option<i64>>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let mut stmt = conn
+            .prepare("SELECT slot, product_id FROM quick_keys WHERE slot BETWEEN 1 AND ?1 ORDER BY slot")
+            .map_err(storage)?;
+        let mut ids = vec![None; pos_core::QUICK_KEY_SLOTS];
+        let rows = stmt
+            .query_map([pos_core::QUICK_KEY_SLOTS as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))
+            .map_err(storage)?;
+        for row in rows {
+            let (slot, product) = row.map_err(storage)?;
+            ids[(slot - 1) as usize] = product;
+        }
+        Ok(ids)
+    }
+
+    fn save_quick_key_ids(&self, ids: &[Option<i64>]) -> Result<(), StorageError> {
+        if ids.len() != pos_core::QUICK_KEY_SLOTS {
+            return Err(StorageError(format!("expected {} quick keys, got {}", pos_core::QUICK_KEY_SLOTS, ids.len())));
+        }
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE quick_keys SET product_id = ?1 WHERE slot = ?2", params![id, (i + 1) as i64]).map_err(storage)?;
+        }
+        tx.commit().map_err(storage)
     }
 }
 
@@ -378,5 +432,41 @@ mod tests {
         assert!(run_setup(&config, &users, &data).is_err());
         assert_eq!(config.get("terminal_id").unwrap(), None);
         assert_eq!(users.user_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn quick_keys_start_empty_and_round_trip() {
+        use pos_core::QuickKeyRepository;
+        let config = ConfigDb::open_in_memory().unwrap();
+        assert_eq!(config.quick_key_ids().unwrap(), vec![None; 8], "F1 to F8, all empty on a new install");
+        let ids = [Some(5), None, Some(9), None, None, Some(5), None, Some(1)];
+        config.save_quick_key_ids(&ids).unwrap();
+        assert_eq!(config.quick_key_ids().unwrap(), ids, "the same product may sit on two keys");
+        config.save_quick_key_ids(&[None; 8]).unwrap();
+        assert_eq!(config.quick_key_ids().unwrap(), vec![None; 8], "clearing works");
+        // all or nothing: a wrong count is refused and changes nothing
+        config.save_quick_key_ids(&ids).unwrap();
+        assert!(config.save_quick_key_ids(&[Some(1)]).is_err());
+        assert!(config.save_quick_key_ids(&[None; 9]).is_err());
+        assert_eq!(config.quick_key_ids().unwrap(), ids);
+    }
+
+    #[test]
+    fn an_existing_python_config_keeps_its_quick_keys() {
+        use pos_core::QuickKeyRepository;
+        let path = std::env::temp_dir().join(format!("merchantpos-qk-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            // what the Python app wrote: the same table, F1 and F8 assigned
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE quick_keys (slot INTEGER PRIMARY KEY, product_id INTEGER DEFAULT NULL);
+                 INSERT INTO quick_keys (slot, product_id) VALUES (1, 42), (2, NULL), (3, NULL), (4, NULL), (5, NULL), (6, NULL), (7, NULL), (8, 7);",
+            )
+            .unwrap();
+        }
+        let config = ConfigDb::open(&path).unwrap();
+        assert_eq!(config.quick_key_ids().unwrap(), [Some(42), None, None, None, None, None, None, Some(7)]);
+        let _ = std::fs::remove_file(&path);
     }
 }

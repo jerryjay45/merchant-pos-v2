@@ -256,6 +256,8 @@ pub struct UpdateOutcome {
     pub group_sync: Option<GroupSync>,
     /// Names of the case products whose cost and price were recalculated.
     pub repriced_cases: Vec<String>,
+    /// The name of the single that was repriced because this case is its master.
+    pub repriced_single: Option<String>,
 }
 
 #[cfg(test)]
@@ -304,7 +306,7 @@ mod tests {
     #[test]
     fn a_case_is_validated_and_cannot_also_be_in_an_alias_or_variant_group() {
         use crate::case_pricing::{CaseLink, PriceMode};
-        let case = |units| Some(CaseSetting { link: Some(CaseLink::Product(1)), units, mode: PriceMode::Markup });
+        let case = |units| Some(CaseSetting::new(Some(CaseLink::Product(1)), units, PriceMode::Markup));
         let ok = ProductDraft { case: case(12), ..draft("1", "X", 100) }.into_write(None).unwrap();
         assert_eq!(ok.case.map(|c| c.units), Some(12));
         let bad_units = ProductDraft { case: case(0), ..draft("1", "X", 100) }.into_write(None).unwrap_err();
