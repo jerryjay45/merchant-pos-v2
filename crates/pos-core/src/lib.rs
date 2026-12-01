@@ -8,6 +8,7 @@ pub mod discount;
 pub mod money;
 pub mod nav;
 pub mod product;
+pub mod packaging;
 pub mod product_edit;
 pub mod quick_keys;
 pub mod repo;
@@ -29,7 +30,13 @@ pub use product_edit::{
 pub use discount::{
     apply_discount, fmt_percent, parse_date, AppliedDiscount, DiscountLevel, DiscountSetting, Rule, SlotSetting, SlotSource,
 };
-pub use case_pricing::{follows_unit, price_case, savings_cents, CaseLink, CaseSetting, PriceMode, Unit};
+pub use case_pricing::{
+    follows_unit, follows_unit_f, price_case, price_case_f, price_single_f, round_cost, round_money, savings_cents, CaseLink, CaseSetting,
+    Master, PriceMode, SingleMode, Unit, MAX_PREMIUM,
+};
+pub use packaging::{
+    clean_code, JoinGroup, JoinPreview, NewCase, NewGroupCase, NewSingle, PackInfo, PackProduct, PackRole, Packaging, PackagingOutcome,
+};
 pub use catalog::{
     clean_group_name, markup_text, parse_level, parse_markup_percent, CatalogRepository, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange,
     MarkupGroupRow, MarkupOutcome,

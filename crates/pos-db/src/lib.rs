@@ -3,6 +3,9 @@
 //! so the Rust app can be pointed at an existing data folder.
 
 mod catalog;
+mod packaging;
+#[cfg(test)]
+mod packaging_tests;
 mod products;
 mod stock;
 pub use products::ProductsDb;
