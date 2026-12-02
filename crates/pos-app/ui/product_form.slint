@@ -222,6 +222,14 @@ export component ProductForm inherits Rectangle {
     in-out property <string> pk-price;
     in-out property <int> pk-mode-index;
     in property <string> pk-hint;
+    property <int> tk-sg-units;
+    property <int> tk-sg-name;
+    property <int> tk-sg-barcode;
+    property <int> tk-sg-value;
+    property <int> tk-pk-units;
+    property <int> tk-pk-name;
+    property <int> tk-pk-barcode;
+    property <int> tk-pk-value;
     callback pack-changed();
     callback generate-barcode(int);
     callback unlink();
@@ -370,7 +378,11 @@ export component ProductForm inherits Rectangle {
                             placeholder: "0.00";
                             active: root.notice == "" && !root.cost-locked;
                             edited(t) => { root.changed(); }
-                            accepted => { root.save(); }
+                            accepted => {
+                                if root.case && root.case-kind == 0 { root.tk-sg-units += 1; }
+                                else if !root.case && root.pk-available && root.pk-on { root.tk-pk-units += 1; }
+                                else { root.save(); }
+                            }
                         }
                         FieldLabel { text: "Selling Price"; }
                         Rectangle {
@@ -546,6 +558,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Units per case";
                                     Field {
                                         text <=> root.pk-units;
+                                        focus-token: root.tk-pk-units;
+                                        accepted => { root.tk-pk-name += 1; }
                                         placeholder: "24";
                                         active: root.notice == "";
                                         edited(t) => { root.pack-changed(); }
@@ -556,6 +570,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Case's name";
                                     Field {
                                         text <=> root.pk-name;
+                                        focus-token: root.tk-pk-name;
+                                        accepted => { root.tk-pk-barcode += 1; }
                                         placeholder: "e.g. COLA 330ML CASE OF 24";
                                         force-upper: true;
                                         active: root.notice == "";
@@ -567,6 +583,8 @@ export component ProductForm inherits Rectangle {
                                 spacing: 8px;
                                 Field {
                                     text <=> root.pk-barcode;
+                                    focus-token: root.tk-pk-barcode;
+                                    accepted => { root.tk-pk-value += 1; }
                                     placeholder: "Scan the case's barcode, or Generate one";
                                     force-upper: true;
                                     active: root.notice == "";
@@ -595,6 +613,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Pack discount %";
                                     Field {
                                         text <=> root.pk-discount;
+                                        focus-token: root.tk-pk-value;
+                                        accepted => { root.save(); }
                                         placeholder: "10";
                                         active: root.notice == "";
                                         edited(t) => { root.pack-changed(); }
@@ -605,6 +625,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Case price";
                                     Field {
                                         text <=> root.pk-price;
+                                        focus-token: root.tk-pk-value;
+                                        accepted => { root.save(); }
                                         placeholder: "0.00";
                                         active: root.notice == "";
                                         edited(t) => { root.pack-changed(); }
@@ -679,6 +701,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Units in this case";
                                     Field {
                                         text <=> root.case-units;
+                                        focus-token: root.tk-sg-units;
+                                        accepted => { root.tk-sg-name += 1; }
                                         placeholder: "24";
                                         active: root.notice == "";
                                         edited(t) => { root.case-changed(); }
@@ -689,6 +713,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Single's name";
                                     Field {
                                         text <=> root.sg-name;
+                                        focus-token: root.tk-sg-name;
+                                        accepted => { root.tk-sg-barcode += 1; }
                                         placeholder: "e.g. COLA 330ML";
                                         force-upper: true;
                                         active: root.notice == "" && !root.sg-locked;
@@ -700,6 +726,8 @@ export component ProductForm inherits Rectangle {
                                 spacing: 8px;
                                 Field {
                                     text <=> root.sg-barcode;
+                                    focus-token: root.tk-sg-barcode;
+                                    accepted => { root.tk-sg-value += 1; }
                                     placeholder: "Scan the single's barcode, or Generate one";
                                     force-upper: true;
                                     active: root.notice == "" && !root.sg-locked;
@@ -728,6 +756,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Premium %";
                                     Field {
                                         text <=> root.sg-premium;
+                                        focus-token: root.tk-sg-value;
+                                        accepted => { root.save(); }
                                         placeholder: "0";
                                         active: root.notice == "";
                                         edited(t) => { root.case-changed(); }
@@ -738,6 +768,8 @@ export component ProductForm inherits Rectangle {
                                     label: "Single's price";
                                     Field {
                                         text <=> root.sg-price;
+                                        focus-token: root.tk-sg-value;
+                                        accepted => { root.save(); }
                                         placeholder: "0.00";
                                         active: root.notice == "";
                                         edited(t) => { root.case-changed(); }

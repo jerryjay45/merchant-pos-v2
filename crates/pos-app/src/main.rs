@@ -474,4 +474,24 @@ mod ui_tests {
         assert!(win.get_form_open());
         assert_eq!(ctx.products.list(&pos_core::ProductQuery { search: String::new(), limit: 10, offset: 0 }).unwrap().rows.len(), 0);
     }
+    #[test]
+    fn the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost() {
+        use pos_core::GroupKind;
+        let (win, ctx) = window();
+        win.invoke_add_product();
+        win.set_form_barcode("V1".into());
+        win.set_form_name("DOVE SOAP 100G".into());
+        win.set_form_cost("4.00".into());
+        // Variant Group -> type a new name -> Create
+        win.invoke_form_pick_variant();
+        win.set_chooser_search("DOVE".into());
+        win.invoke_chooser_searched("DOVE".into());
+        win.invoke_chooser_create();
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        let g = ctx.products.price_groups(GroupKind::Variant).unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].cost_cents, 400, "the group is no longer at zero");
+        assert!(g[0].price_cents > 0);
+    }
 }
