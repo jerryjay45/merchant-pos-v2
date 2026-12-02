@@ -36,6 +36,7 @@ const INVENTORY: &[Page] = &[
     page("stock", "Stock", Role::Supervisor),
     page("pricetags", "Price Tags", Role::Supervisor),
     page("quickkeys", "Quick Keys", Role::Supervisor),
+    page("itemgroups", "Alias & Variant Groups", Role::Supervisor),
     page("groups", "Groups & Discounts", Role::Manager),
     page("stocksettings", "Stock Settings", Role::Manager),
 ];
@@ -78,7 +79,7 @@ pub fn areas_for(role: Role) -> Vec<Area> {
 }
 
 /// Pages that already exist in this Rust version. The window shows a "coming next" note for the rest.
-pub const BUILT_PAGES: &[&str] = &["products", "groups", "stock", "quickkeys"];
+pub const BUILT_PAGES: &[&str] = &["products", "groups", "stock", "quickkeys", "itemgroups"];
 
 pub fn is_built(key: &str) -> bool {
     BUILT_PAGES.contains(&key)
@@ -111,7 +112,7 @@ mod tests {
         let titles: Vec<_> = areas.iter().map(|a| a.title).collect();
         assert_eq!(titles, ["Sales", "Inventory", "Printing", "Data", "Setup"]);
         let inv: Vec<_> = areas[1].pages.iter().map(|p| p.key).collect();
-        assert_eq!(inv, ["products", "stock", "pricetags", "quickkeys", "groups", "stocksettings"]);
+        assert_eq!(inv, ["products", "stock", "pricetags", "quickkeys", "itemgroups", "groups", "stocksettings"]);
     }
 
     #[test]

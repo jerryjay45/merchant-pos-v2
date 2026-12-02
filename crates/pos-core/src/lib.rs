@@ -40,7 +40,7 @@ pub use packaging::{
     clean_code, JoinGroup, JoinPreview, NewCase, NewGroupCase, NewSingle, PackInfo, PackProduct, PackRole, Packaging, PackagingOutcome,
 };
 pub use catalog::{
-    clean_group_name, markup_text, parse_level, parse_markup_percent, CatalogRepository, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange,
+    clean_group_name, markup_text, parse_level, parse_markup_percent, CatalogRepository, GroupDeletePreview, ItemGroupRow, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange,
     MarkupGroupRow, MarkupOutcome,
 };
 pub use stock::{

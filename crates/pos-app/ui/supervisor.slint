@@ -4,6 +4,7 @@ import { Field, OutlineButton, AmberButton, SmallButton } from "widgets.slint";
 import { ProductForm } from "product_form.slint";
 import { GroupChooser } from "group_chooser.slint";
 import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
+import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
 
@@ -389,6 +390,22 @@ export component SupervisorWindow inherits Window {
     in property <string> error-text;
 
     // Add / Edit Product dialog (pos-app/src/product_form.rs fills these in)
+    in property <[ItemGroupRowData]> ig-rows;
+    in-out property <int> ig-kind-index;
+    in-out property <string> ig-search;
+    in property <string> ig-range;
+    in property <bool> ig-can-prev;
+    in property <bool> ig-can-next;
+    in property <bool> ig-loading;
+    in property <string> ig-empty;
+    in property <string> ig-status;
+    in property <bool> ig-status-ok;
+    callback ig-kind-changed();
+    callback ig-search-submitted();
+    callback ig-search-cleared();
+    callback ig-prev();
+    callback ig-next();
+    callback ig-delete(int);
     in property <bool> form-open;
     in property <string> form-title;
     in property <bool> form-editing;
@@ -670,7 +687,27 @@ export component SupervisorWindow inherits Window {
                 clear(i) => { root.qk-clear(i); }
                 save => { root.qk-save(); }
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys")) : Rectangle {
+            if root.current-page == "itemgroups" && root.page-built : ItemGroupsPage {
+                width: parent.width;
+                height: parent.height;
+                rows: root.ig-rows;
+                kind-index <=> root.ig-kind-index;
+                search <=> root.ig-search;
+                range: root.ig-range;
+                can-prev: root.ig-can-prev;
+                can-next: root.ig-can-next;
+                loading: root.ig-loading;
+                empty: root.ig-empty;
+                status-text: root.ig-status;
+                status-ok: root.ig-status-ok;
+                kind-changed => { root.ig-kind-changed(); }
+                search-submitted => { root.ig-search-submitted(); }
+                search-cleared => { root.ig-search-cleared(); }
+                prev => { root.ig-prev(); }
+                next => { root.ig-next(); }
+                delete-group(i) => { root.ig-delete(i); }
+            }
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;

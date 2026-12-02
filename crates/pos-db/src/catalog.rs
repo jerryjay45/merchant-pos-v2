@@ -3,7 +3,7 @@
 
 use pos_core::{
     case_pricing::Unit,
-    catalog::{clean_group_name, CatalogRepository, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange, MarkupGroupRow, MarkupOutcome},
+    catalog::{clean_group_name, CatalogRepository, GroupDeletePreview, ItemGroupRow, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange, MarkupGroupRow, MarkupOutcome},
     discount::DiscountLevel,
     money::to_cents,
     price_from_markup,
@@ -94,6 +94,21 @@ impl CatalogRepository for ProductsDb {
         }
         conn.execute("INSERT INTO groups (name, profit_margin) VALUES (?1, 0)", [&name]).map_err(storage)?;
         Ok(MarkupGroupRow { id: conn.last_insert_rowid(), name, markup: 0.0, products: 0 })
+    }
+
+    fn item_groups(&self, kind: GroupKind, q: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::item_groups(&conn, kind, q)
+    }
+
+    fn preview_delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::preview_delete(&conn, kind, id)
+    }
+
+    fn delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::delete(&mut conn, kind, id)
     }
 
     fn delete_markup_group(&self, id: i64) -> Result<(), StorageError> {

@@ -8,7 +8,7 @@
 
 use crate::{
     discount::{fmt_percent, DiscountLevel, MAX_MIN_QTY, MAX_PERCENT, MIN_PERCENT},
-    product_edit::ProductError,
+    product_edit::{GroupKind, ProductError},
     repo::StorageError,
 };
 
@@ -128,7 +128,77 @@ pub struct ListPage<T> {
     pub total: u64,
 }
 
+/// One alias or variant group in the Alias & Variant Groups page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemGroupRow {
+    pub id: i64,
+    pub name: String,
+    pub members: u32,
+    pub cost_cents: i64,
+    pub price_cents: i64,
+    /// Variant groups share one stock; alias groups have none.
+    pub stock: Option<i64>,
+}
+
+/// What deleting a group does, shown before it happens (and returned after it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupDeletePreview {
+    pub kind: GroupKind,
+    pub name: String,
+    pub member_count: u32,
+    /// The first few member names.
+    pub members: Vec<String>,
+    pub cost_cents: i64,
+    pub price_cents: i64,
+    /// A variant group's shared stock. It cannot be split between the members.
+    pub stock: i64,
+    /// The group has discounts of its own that the members take over.
+    pub has_discounts: bool,
+}
+
+impl GroupDeletePreview {
+    /// The question the page asks before deleting.
+    pub fn question(&self, symbol: &str) -> String {
+        use crate::money::format_money;
+        let kind = match self.kind {
+            GroupKind::Alias => "alias",
+            GroupKind::Variant => "variant",
+        };
+        let mut s = if self.member_count == 0 {
+            format!("Delete the {kind} group {}? It has no products.", self.name)
+        } else {
+            let mut names = self.members.join(", ");
+            if self.member_count as usize > self.members.len() {
+                names.push_str(&format!(" and {} more", self.member_count as usize - self.members.len()));
+            }
+            format!(
+                "Delete the {kind} group {}?\n\n{} product{} will leave the group: {names}.\nEach keeps the cost ({}) and price ({}) the group gave it{}.",
+                self.name,
+                self.member_count,
+                if self.member_count == 1 { "" } else { "s" },
+                format_money(self.cost_cents, symbol),
+                format_money(self.price_cents, symbol),
+                if self.has_discounts { ", and its discounts" } else { "" },
+            )
+        };
+        if self.kind == GroupKind::Variant && self.member_count > 0 {
+            s.push_str(&format!(
+                "\n\nThe group's shared stock ({}) cannot be split between the products, so each starts at 0. Count them and add stock afterwards.",
+                self.stock
+            ));
+        }
+        s
+    }
+}
+
 pub trait CatalogRepository: Send + Sync {
+    /// Alias or variant groups by name, one page at a time.
+    fn item_groups(&self, kind: GroupKind, query: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError>;
+    /// What deleting the group would do; refused (with the reason) while a mixed case is made of it.
+    fn preview_delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError>;
+    /// Deletes the group. Its products stay, standalone, with the group's cost, price and discounts
+    /// as their own, so nothing they sell for changes. A variant group's shared stock is not carried over.
+    fn delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError>;
     /// Markup groups by name, one page at a time.
     fn markup_groups(&self, query: &ListQuery) -> Result<ListPage<MarkupGroupRow>, StorageError>;
     /// Adds a group with a 0 % markup. The name is upper-cased; a name that exists is refused.
@@ -154,6 +224,15 @@ pub trait CatalogRepository: Send + Sync {
 }
 
 impl<T: CatalogRepository + ?Sized> CatalogRepository for std::sync::Arc<T> {
+    fn item_groups(&self, kind: GroupKind, q: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError> {
+        (**self).item_groups(kind, q)
+    }
+    fn preview_delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
+        (**self).preview_delete_item_group(kind, id)
+    }
+    fn delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
+        (**self).delete_item_group(kind, id)
+    }
     fn markup_groups(&self, q: &ListQuery) -> Result<ListPage<MarkupGroupRow>, StorageError> {
         (**self).markup_groups(q)
     }

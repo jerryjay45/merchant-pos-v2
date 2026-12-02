@@ -17,6 +17,7 @@ use pos_db::{ConfigDb, ProductsDb, UsersDb};
 use slint::ComponentHandle;
 
 mod groups;
+mod item_groups;
 mod stock;
 mod product_form;
 mod quick_keys;
@@ -493,5 +494,76 @@ mod ui_tests {
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].cost_cents, 400, "the group is no longer at zero");
         assert!(g[0].price_cents > 0);
+    }
+    /// Runs the event loop for a moment, so background list loads can land.
+    fn pump() {
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), || {
+            slint::quit_event_loop().unwrap();
+        });
+        slint::run_event_loop().unwrap();
+    }
+
+    #[test]
+    fn the_groups_page_lists_deletes_and_explains_a_refusal() {
+        use pos_core::{CaseLink, CaseSetting, GroupKind, PriceMode, ProductWrite};
+        use slint::Model;
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+        });
+        let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
+            barcode: barcode.into(),
+            name: name.into(),
+            cost_cents: cost,
+            price_cents: price,
+            group_id: None,
+            alias_group_id: None,
+            variant_group_id: None,
+            gct: true,
+            discounts: Default::default(),
+            case: None,
+        };
+        let fanta = ctx.products.create_price_group(GroupKind::Alias, "FANTA").unwrap();
+        let mut m = w("F1", "FANTA 500", 200, 300);
+        m.alias_group_id = Some(fanta.id);
+        let member = ctx.products.add(&m, 0.10).unwrap();
+        let dove = ctx.products.create_price_group(GroupKind::Variant, "DOVE").unwrap();
+        let mut d = w("D1", "DOVE 100G", 400, 600);
+        d.variant_group_id = Some(dove.id);
+        ctx.products.add(&d, 0.10).unwrap();
+        let mut case = w("DC", "DOVE 6 PACK", 0, 0);
+        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(dove.id)), 6, PriceMode::Markup));
+        ctx.products.add(&case, 0.10).unwrap();
+
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        win.invoke_page_selected("itemgroups".into());
+        pump();
+        assert_eq!(win.get_ig_rows().row_count(), 1);
+        assert_eq!(win.get_ig_rows().row_data(0).unwrap().name.to_string(), "FANTA");
+
+        // delete the alias group: asked first, then the product stays with the group's numbers
+        win.invoke_ig_delete(0);
+        assert_eq!(win.get_confirm_title().to_string(), "Delete group");
+        assert!(win.get_confirm_message().contains("1 product will leave the group: FANTA 500"));
+        win.invoke_confirmed();
+        pump();
+        assert!(win.get_ig_status().contains("Deleted the alias group FANTA"), "{}", win.get_ig_status());
+        assert_eq!(win.get_ig_rows().row_count(), 0);
+        let p = ctx.products.get(member).unwrap().unwrap();
+        assert_eq!((p.cost_cents, p.price_cents, p.alias_group_id), (200, 300, None));
+
+        // the variant group has a mixed case: refused, with the reason, and nothing asked
+        win.set_ig_kind_index(1);
+        win.invoke_ig_kind_changed();
+        pump();
+        assert_eq!(win.get_ig_rows().row_count(), 1);
+        assert_eq!(win.get_ig_rows().row_data(0).unwrap().stock.to_string(), "Out");
+        win.invoke_ig_delete(0);
+        assert_eq!(win.get_confirm_title().to_string(), "");
+        assert!(win.get_ig_status().contains("DOVE 6 PACK") && win.get_ig_status().contains("Unlink"), "{}", win.get_ig_status());
+        assert!(!win.get_ig_status_ok());
     }
 }
