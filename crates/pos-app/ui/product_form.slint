@@ -1,6 +1,6 @@
 // Add / Edit Product dialog (ui/supervisor/product_dialog.py): identity, pricing (cost +
 // product-group markup -> selling price), alias / variant groups and the GCT flag on the left,
-// discounts on the right. Case items come in a later step.
+// discounts on the right; the type bar (Regular item | Case) and the packaging panels below.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -31,6 +31,42 @@ component GroupButton inherits Rectangle {
 }
 
 // One discount tier: pick a shared level, a custom rule, or nothing; optional dates.
+// Regular item | Case: the first question the dialog asks. Locked once a product is linked.
+component TypeBar inherits HorizontalLayout {
+    in property <bool> case;
+    in property <bool> locked;
+    callback chosen(bool);
+    spacing: 8px;
+    for label[i] in ["Regular item", "Case"] : Rectangle {
+        height: 36px;
+        border-radius: 8px;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        background: (i == 1) == root.case ? Theme.accent : white;
+        opacity: root.locked && (i == 1) != root.case ? 0.4 : 1.0;
+        Text {
+            text: label;
+            font-size: 13px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: (i == 1) == root.case ? Theme.accent-darker : Theme.label;
+        }
+        TouchArea {
+            enabled: !root.locked;
+            clicked => { root.chosen(i == 1); }
+        }
+    }
+}
+
+// A small label + field pair used by the packaging panels.
+component Labeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    FieldLabel { text: root.label; }
+    @children
+}
+
 component DiscountSlotEditor inherits VerticalLayout {
     in property <string> title;
     in property <[string]> options;
@@ -161,6 +197,44 @@ export component ProductForm inherits Rectangle {
     /// The cost comes from the single product, so it can't be typed.
     in property <bool> cost-locked;
 
+    // ── packaging (Regular item | Case) ──
+    in property <bool> type-locked;
+    in property <int> case-kind;          // 0 a new single, 1 an existing single, 2 a variant group, 3 not linked
+    in property <[string]> made-of-options;
+    in property <string> pack-info;
+    in property <bool> can-unlink;
+    in-out property <string> sg-name;
+    in-out property <string> sg-barcode;
+    in-out property <string> sg-premium;
+    in-out property <string> sg-price;
+    in-out property <int> sg-mode-index;
+    in property <bool> sg-locked;
+    in property <string> sg-hint;
+    in-out property <int> case-disc-index;
+    in property <bool> pk-available;
+    in property <bool> pk-group-available;
+    in-out property <bool> pk-on;
+    in-out property <int> pk-scope-index;
+    in-out property <string> pk-units;
+    in-out property <string> pk-name;
+    in-out property <string> pk-barcode;
+    in-out property <string> pk-discount;
+    in-out property <string> pk-price;
+    in-out property <int> pk-mode-index;
+    in property <string> pk-hint;
+    property <int> tk-sg-units;
+    property <int> tk-sg-name;
+    property <int> tk-sg-barcode;
+    property <int> tk-sg-value;
+    property <int> tk-pk-units;
+    property <int> tk-pk-name;
+    property <int> tk-pk-barcode;
+    property <int> tk-pk-value;
+    callback pack-changed();
+    callback generate-barcode(int);
+    callback unlink();
+    changed pk-on => { root.pack-changed(); }
+
     callback case-changed();
     callback pick-case-parent();
     callback pick-alias();
@@ -234,6 +308,37 @@ export component ProductForm inherits Rectangle {
                     }
                 }
 
+                if root.pack-info != "" : Rectangle {
+                    background: #EEF6FF;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #9CC3EE;
+                    height: info-row.preferred-height + 16px;
+                    info-row := HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 12px;
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.pack-info;
+                            color: #1F4E79;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        if root.can-unlink : Rectangle {
+                            width: 110px;
+                            height: 28px;
+                            border-radius: 6px;
+                            border-width: 1.5px;
+                            border-color: Theme.red;
+                            background: unlink-touch.has-hover ? Theme.red-light : transparent;
+                            Text { text: "Unlink"; color: Theme.red; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            unlink-touch := TouchArea { enabled: root.notice == ""; clicked => { root.unlink(); } }
+                        }
+                    }
+                }
+
                 HorizontalLayout {
                     spacing: 28px;
 
@@ -243,6 +348,12 @@ export component ProductForm inherits Rectangle {
                         alignment: start;
                         spacing: 6px;
 
+                        TypeBar {
+                            case: root.case;
+                            locked: root.type-locked || root.notice != "";
+                            chosen(c) => { root.case = c; root.case-changed(); }
+                        }
+                        Rectangle { height: 2px; }
                         FieldLabel { text: "Barcode *"; }
                         barcode-field := Field {
                             text <=> root.barcode;
@@ -267,7 +378,11 @@ export component ProductForm inherits Rectangle {
                             placeholder: "0.00";
                             active: root.notice == "" && !root.cost-locked;
                             edited(t) => { root.changed(); }
-                            accepted => { root.save(); }
+                            accepted => {
+                                if root.case && root.case-kind == 0 { root.tk-sg-units += 1; }
+                                else if !root.case && root.pk-available && root.pk-on { root.tk-pk-units += 1; }
+                                else { root.save(); }
+                            }
                         }
                         FieldLabel { text: "Selling Price"; }
                         Rectangle {
@@ -328,10 +443,6 @@ export component ProductForm inherits Rectangle {
                         CheckRow {
                             text: "GCT Applicable";
                             checked <=> root.gct;
-                        }
-                        CheckRow {
-                            text: "This is a case / pack of other items";
-                            checked <=> root.case;
                         }
                     }
 
@@ -415,6 +526,127 @@ export component ProductForm inherits Rectangle {
                     }
                 }
 
+                // ── Regular item: optionally add a case of it ──
+                if !root.case && root.pk-available : Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border-light;
+                    background: #FFFCF5;
+                    height: pk-col.preferred-height;
+                    pk-col := VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        CheckRow {
+                            text: "Also add a case of this item";
+                            checked <=> root.pk-on;
+                        }
+                        if root.pk-on : VerticalLayout {
+                            spacing: 6px;
+                            if root.pk-group-available : Labeled {
+                                label: "Case of";
+                                Select {
+                                    options: ["This product only", "All of the variant group (a mixed case)"];
+                                    index <=> root.pk-scope-index;
+                                    active: root.notice == "";
+                                    selected(i) => { root.pack-changed(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Labeled {
+                                    width: 110px;
+                                    label: "Units per case";
+                                    Field {
+                                        text <=> root.pk-units;
+                                        focus-token: root.tk-pk-units;
+                                        accepted => { root.tk-pk-name += 1; }
+                                        placeholder: "24";
+                                        active: root.notice == "";
+                                        edited(t) => { root.pack-changed(); }
+                                    }
+                                }
+                                Labeled {
+                                    horizontal-stretch: 1;
+                                    label: "Case's name";
+                                    Field {
+                                        text <=> root.pk-name;
+                                        focus-token: root.tk-pk-name;
+                                        accepted => { root.tk-pk-barcode += 1; }
+                                        placeholder: "e.g. COLA 330ML CASE OF 24";
+                                        force-upper: true;
+                                        active: root.notice == "";
+                                    }
+                                }
+                            }
+                            FieldLabel { text: "Case's barcode"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Field {
+                                    text <=> root.pk-barcode;
+                                    focus-token: root.tk-pk-barcode;
+                                    accepted => { root.tk-pk-value += 1; }
+                                    placeholder: "Scan the case's barcode, or Generate one";
+                                    force-upper: true;
+                                    active: root.notice == "";
+                                }
+                                OutlineButton {
+                                    width: 90px;
+                                    text: "Generate";
+                                    active: root.notice == "";
+                                    clicked => { root.generate-barcode(0); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Labeled {
+                                    horizontal-stretch: 1;
+                                    label: "Case price";
+                                    Select {
+                                        options: ["Cost + shop profit %", "Pack discount % off the singles", "Typed price"];
+                                        index <=> root.pk-mode-index;
+                                        active: root.notice == "";
+                                        selected(i) => { root.pack-changed(); }
+                                    }
+                                }
+                                if root.pk-mode-index == 1 : Labeled {
+                                    width: 130px;
+                                    label: "Pack discount %";
+                                    Field {
+                                        text <=> root.pk-discount;
+                                        focus-token: root.tk-pk-value;
+                                        accepted => { root.save(); }
+                                        placeholder: "10";
+                                        active: root.notice == "";
+                                        edited(t) => { root.pack-changed(); }
+                                    }
+                                }
+                                if root.pk-mode-index == 2 : Labeled {
+                                    width: 130px;
+                                    label: "Case price";
+                                    Field {
+                                        text <=> root.pk-price;
+                                        focus-token: root.tk-pk-value;
+                                        accepted => { root.save(); }
+                                        placeholder: "0.00";
+                                        active: root.notice == "";
+                                        edited(t) => { root.pack-changed(); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.pk-hint;
+                                color: Theme.green;
+                                font-size: 11px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                visible: root.pk-hint != "";
+                                height: root.pk-hint == "" ? 0px : self.preferred-height;
+                            }
+                        }
+                    }
+                }
+
+                // ── Case: what it is made of ──
                 if root.case : Rectangle {
                     border-radius: 8px;
                     border-width: 1px;
@@ -427,21 +659,19 @@ export component ProductForm inherits Rectangle {
                         Text { text: "CASE / PACK"; color: Theme.accent-dark; font-size: 11px; font-weight: 800; }
                         HorizontalLayout {
                             spacing: 12px;
-                            VerticalLayout {
+                            Labeled {
                                 horizontal-stretch: 1;
-                                spacing: 4px;
-                                FieldLabel { text: "Made of"; }
+                                label: "Made of";
                                 Select {
-                                    options: ["Not linked (cost typed above)", "A single product", "A variant group"];
+                                    options: root.made-of-options;
                                     index <=> root.case-link-index;
                                     active: root.notice == "";
                                     selected(i) => { root.case-changed(); }
                                 }
                             }
-                            if root.case-link-index != 0 : VerticalLayout {
+                            if root.case-kind == 1 || root.case-kind == 2 : Labeled {
                                 horizontal-stretch: 1;
-                                spacing: 4px;
-                                FieldLabel { text: root.case-link-index == 1 ? "Single product" : "Variant group"; }
+                                label: root.case-kind == 1 ? "Single product" : "Variant group";
                                 GroupButton {
                                     text: root.case-link-name;
                                     placeholder: "Choose…";
@@ -449,10 +679,9 @@ export component ProductForm inherits Rectangle {
                                     clicked => { root.pick-case-parent(); }
                                 }
                             }
-                            VerticalLayout {
+                            if root.case-kind != 0 : Labeled {
                                 width: 110px;
-                                spacing: 4px;
-                                FieldLabel { text: "Units per case"; }
+                                label: "Units per case";
                                 Field {
                                     text <=> root.case-units;
                                     placeholder: "12";
@@ -461,39 +690,146 @@ export component ProductForm inherits Rectangle {
                                 }
                             }
                         }
-                        if root.case-link-index != 0 : HorizontalLayout {
-                            spacing: 12px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 4px;
-                                FieldLabel { text: "Case price"; }
+
+                        // a new single, cut from this case (this case is the master)
+                        if root.case-kind == 0 : VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Labeled {
+                                    width: 110px;
+                                    label: "Units in this case";
+                                    Field {
+                                        text <=> root.case-units;
+                                        focus-token: root.tk-sg-units;
+                                        accepted => { root.tk-sg-name += 1; }
+                                        placeholder: "24";
+                                        active: root.notice == "";
+                                        edited(t) => { root.case-changed(); }
+                                    }
+                                }
+                                Labeled {
+                                    horizontal-stretch: 1;
+                                    label: "Single's name";
+                                    Field {
+                                        text <=> root.sg-name;
+                                        focus-token: root.tk-sg-name;
+                                        accepted => { root.tk-sg-barcode += 1; }
+                                        placeholder: "e.g. COLA 330ML";
+                                        force-upper: true;
+                                        active: root.notice == "" && !root.sg-locked;
+                                    }
+                                }
+                            }
+                            FieldLabel { text: "Single's barcode"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Field {
+                                    text <=> root.sg-barcode;
+                                    focus-token: root.tk-sg-barcode;
+                                    accepted => { root.tk-sg-value += 1; }
+                                    placeholder: "Scan the single's barcode, or Generate one";
+                                    force-upper: true;
+                                    active: root.notice == "" && !root.sg-locked;
+                                }
+                                OutlineButton {
+                                    width: 90px;
+                                    text: "Generate";
+                                    active: root.notice == "" && !root.sg-locked;
+                                    clicked => { root.generate-barcode(1); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Labeled {
+                                    horizontal-stretch: 1;
+                                    label: "Single's price";
+                                    Select {
+                                        options: ["Case price ÷ units, plus a premium %", "My own price for the single"];
+                                        index <=> root.sg-mode-index;
+                                        active: root.notice == "";
+                                        selected(i) => { root.case-changed(); }
+                                    }
+                                }
+                                if root.sg-mode-index == 0 : Labeled {
+                                    width: 130px;
+                                    label: "Premium %";
+                                    Field {
+                                        text <=> root.sg-premium;
+                                        focus-token: root.tk-sg-value;
+                                        accepted => { root.save(); }
+                                        placeholder: "0";
+                                        active: root.notice == "";
+                                        edited(t) => { root.case-changed(); }
+                                    }
+                                }
+                                if root.sg-mode-index == 1 : Labeled {
+                                    width: 130px;
+                                    label: "Single's price";
+                                    Field {
+                                        text <=> root.sg-price;
+                                        focus-token: root.tk-sg-value;
+                                        accepted => { root.save(); }
+                                        placeholder: "0.00";
+                                        active: root.notice == "";
+                                        edited(t) => { root.case-changed(); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.sg-hint;
+                                color: Theme.green;
+                                font-size: 11px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                visible: root.sg-hint != "";
+                                height: root.sg-hint == "" ? 0px : self.preferred-height;
+                            }
+                        }
+
+                        // made of an existing single or a variant group: the case is priced from it
+                        if root.case-kind == 1 || root.case-kind == 2 : VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Labeled {
+                                    horizontal-stretch: 1;
+                                    label: "Case price";
+                                    Select {
+                                        options: ["Cost + shop profit %", "Pack discount % off the singles", "Typed price"];
+                                        index <=> root.case-mode-index;
+                                        active: root.notice == "";
+                                        selected(i) => { root.case-changed(); }
+                                    }
+                                }
+                                if root.case-mode-index == 1 : Labeled {
+                                    width: 130px;
+                                    label: "Pack discount %";
+                                    Field {
+                                        text <=> root.case-discount;
+                                        placeholder: "10";
+                                        active: root.notice == "";
+                                        edited(t) => { root.case-changed(); }
+                                    }
+                                }
+                                if root.case-mode-index == 2 : Labeled {
+                                    width: 130px;
+                                    label: "Case price";
+                                    Field {
+                                        text <=> root.case-price;
+                                        placeholder: "0.00";
+                                        active: root.notice == "";
+                                        edited(t) => { root.case-changed(); }
+                                    }
+                                }
+                            }
+                            if root.case-kind == 2 : Labeled {
+                                label: "Discount";
                                 Select {
-                                    options: ["Cost + shop profit %", "Pack discount % off the singles", "Typed price"];
-                                    index <=> root.case-mode-index;
+                                    options: ["Custom discount (set in Discounts)", "Use the group's discount"];
+                                    index <=> root.case-disc-index;
                                     active: root.notice == "";
                                     selected(i) => { root.case-changed(); }
-                                }
-                            }
-                            if root.case-mode-index == 1 : VerticalLayout {
-                                width: 130px;
-                                spacing: 4px;
-                                FieldLabel { text: "Pack discount %"; }
-                                Field {
-                                    text <=> root.case-discount;
-                                    placeholder: "10";
-                                    active: root.notice == "";
-                                    edited(t) => { root.case-changed(); }
-                                }
-                            }
-                            if root.case-mode-index == 2 : VerticalLayout {
-                                width: 130px;
-                                spacing: 4px;
-                                FieldLabel { text: "Case price"; }
-                                Field {
-                                    text <=> root.case-price;
-                                    placeholder: "0.00";
-                                    active: root.notice == "";
-                                    edited(t) => { root.case-changed(); }
                                 }
                             }
                         }

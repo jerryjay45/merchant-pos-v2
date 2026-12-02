@@ -106,13 +106,16 @@ fn load(win: &SupervisorWindow, ctx: &Arc<Ctx>, state: &Shared) {
     });
 }
 
-fn show_page(win: &SupervisorWindow, key: &str, title: &str, ctx: &Arc<Ctx>, state: &Shared, first_time: &mut bool, groups: &groups::Page, stock: &stock::Page, quick: &quick_keys::Page) {
+fn show_page(win: &SupervisorWindow, key: &str, title: &str, ctx: &Arc<Ctx>, state: &Shared, first_time: &mut bool, groups: &groups::Page, stock: &stock::Page, quick: &quick_keys::Page, item_groups: &crate::item_groups::Page) {
     win.set_current_page(key.into());
     win.set_page_title(title.into());
     let built = nav::is_built(key);
     win.set_page_built(built);
     if key == "groups" && built {
         groups.load(win); // the page always shows what is stored now
+    }
+    if key == "itemgroups" && built {
+        item_groups.load(win);
     }
     if key == "quickkeys" && built {
         quick.load(win);
@@ -176,10 +179,11 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let groups_page = groups::wire(&win, ctx.clone(), confirm_slot.clone());
     let stock_page = stock::wire(&win, ctx.clone(), user.id);
     let quick_page = quick_keys::wire(&win, ctx.clone());
+    let item_groups_page = crate::item_groups::wire(&win, ctx.clone(), confirm_slot.clone());
 
     // Open the first area / first page.
     let select_area = {
-        let (weak, areas, ctx, state, first_load, groups_page, stock_page, quick_page) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone());
+        let (weak, areas, ctx, state, first_load, groups_page, stock_page, quick_page, ig_page) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone());
         move |key: &str, page_key: Option<&str>| {
             let Some(win) = weak.upgrade() else { return };
             let Some(area) = areas.iter().find(|a| a.key == key) else { return };
@@ -190,7 +194,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
                 .or_else(|| area.pages.first());
             if let Some(p) = page {
                 let mut first = first_load.get();
-                show_page(&win, p.key, p.title, &ctx, &state, &mut first, &groups_page, &stock_page, &quick_page);
+                show_page(&win, p.key, p.title, &ctx, &state, &mut first, &groups_page, &stock_page, &quick_page, &ig_page);
                 first_load.set(first);
             }
         }
@@ -207,13 +211,13 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let sa = select_area.clone();
     win.on_area_selected(move |k| sa(k.as_str(), None));
 
-    let (weak, areas2, ctx2, state2, first2, groups2, stock2, quick2) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone());
+    let (weak, areas2, ctx2, state2, first2, groups2, stock2, quick2, ig2) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone());
     win.on_page_selected(move |k| {
         let Some(win) = weak.upgrade() else { return };
         let area_key = win.get_current_area();
         let Some(p) = areas2.iter().find(|a| a.key == area_key.as_str()).and_then(|a| a.pages.iter().find(|p| p.key == k.as_str())) else { return };
         let mut first = first2.get();
-        show_page(&win, p.key, p.title, &ctx2, &state2, &mut first, &groups2, &stock2, &quick2);
+        show_page(&win, p.key, p.title, &ctx2, &state2, &mut first, &groups2, &stock2, &quick2, &ig2);
         first2.set(first);
     });
 

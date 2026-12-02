@@ -4,6 +4,7 @@ import { Field, OutlineButton, AmberButton, SmallButton } from "widgets.slint";
 import { ProductForm } from "product_form.slint";
 import { GroupChooser } from "group_chooser.slint";
 import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
+import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
 
@@ -389,6 +390,22 @@ export component SupervisorWindow inherits Window {
     in property <string> error-text;
 
     // Add / Edit Product dialog (pos-app/src/product_form.rs fills these in)
+    in property <[ItemGroupRowData]> ig-rows;
+    in-out property <int> ig-kind-index;
+    in-out property <string> ig-search;
+    in property <string> ig-range;
+    in property <bool> ig-can-prev;
+    in property <bool> ig-can-next;
+    in property <bool> ig-loading;
+    in property <string> ig-empty;
+    in property <string> ig-status;
+    in property <bool> ig-status-ok;
+    callback ig-kind-changed();
+    callback ig-search-submitted();
+    callback ig-search-cleared();
+    callback ig-prev();
+    callback ig-next();
+    callback ig-delete(int);
     in property <bool> form-open;
     in property <string> form-title;
     in property <bool> form-editing;
@@ -424,6 +441,33 @@ export component SupervisorWindow inherits Window {
     in-out property <string> form-case-price;
     in property <string> form-case-hint;
     in property <bool> form-cost-locked;
+    in property <bool> form-type-locked;
+    in property <int> form-case-kind;
+    in property <[string]> form-made-of-options;
+    in property <string> form-pack-info;
+    in property <bool> form-can-unlink;
+    in-out property <string> form-sg-name;
+    in-out property <string> form-sg-barcode;
+    in-out property <string> form-sg-premium;
+    in-out property <string> form-sg-price;
+    in-out property <int> form-sg-mode-index;
+    in property <bool> form-sg-locked;
+    in property <string> form-sg-hint;
+    in-out property <int> form-case-disc-index;
+    in property <bool> form-pk-available;
+    in property <bool> form-pk-group-available;
+    in-out property <bool> form-pk-on;
+    in-out property <int> form-pk-scope-index;
+    in-out property <string> form-pk-units;
+    in-out property <string> form-pk-name;
+    in-out property <string> form-pk-barcode;
+    in-out property <string> form-pk-discount;
+    in-out property <string> form-pk-price;
+    in-out property <int> form-pk-mode-index;
+    in property <string> form-pk-hint;
+    callback form-pack-changed();
+    callback form-generate-barcode(int);
+    callback form-unlink();
     in property <string> form-price-text;
     in property <string> form-price-hint;
     in property <string> form-error;
@@ -643,7 +687,27 @@ export component SupervisorWindow inherits Window {
                 clear(i) => { root.qk-clear(i); }
                 save => { root.qk-save(); }
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys")) : Rectangle {
+            if root.current-page == "itemgroups" && root.page-built : ItemGroupsPage {
+                width: parent.width;
+                height: parent.height;
+                rows: root.ig-rows;
+                kind-index <=> root.ig-kind-index;
+                search <=> root.ig-search;
+                range: root.ig-range;
+                can-prev: root.ig-can-prev;
+                can-next: root.ig-can-next;
+                loading: root.ig-loading;
+                empty: root.ig-empty;
+                status-text: root.ig-status;
+                status-ok: root.ig-status-ok;
+                kind-changed => { root.ig-kind-changed(); }
+                search-submitted => { root.ig-search-submitted(); }
+                search-cleared => { root.ig-search-cleared(); }
+                prev => { root.ig-prev(); }
+                next => { root.ig-next(); }
+                delete-group(i) => { root.ig-delete(i); }
+            }
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;
@@ -704,6 +768,33 @@ export component SupervisorWindow inherits Window {
         discount-summary: root.form-discount-summary;
         discount-changed => { root.form-discount-changed(); }
         case <=> root.form-case;
+        type-locked: root.form-type-locked;
+        case-kind: root.form-case-kind;
+        made-of-options: root.form-made-of-options;
+        pack-info: root.form-pack-info;
+        can-unlink: root.form-can-unlink;
+        sg-name <=> root.form-sg-name;
+        sg-barcode <=> root.form-sg-barcode;
+        sg-premium <=> root.form-sg-premium;
+        sg-price <=> root.form-sg-price;
+        sg-mode-index <=> root.form-sg-mode-index;
+        sg-locked: root.form-sg-locked;
+        sg-hint: root.form-sg-hint;
+        case-disc-index <=> root.form-case-disc-index;
+        pk-available: root.form-pk-available;
+        pk-group-available: root.form-pk-group-available;
+        pk-on <=> root.form-pk-on;
+        pk-scope-index <=> root.form-pk-scope-index;
+        pk-units <=> root.form-pk-units;
+        pk-name <=> root.form-pk-name;
+        pk-barcode <=> root.form-pk-barcode;
+        pk-discount <=> root.form-pk-discount;
+        pk-price <=> root.form-pk-price;
+        pk-mode-index <=> root.form-pk-mode-index;
+        pk-hint: root.form-pk-hint;
+        pack-changed => { root.form-pack-changed(); }
+        generate-barcode(w) => { root.form-generate-barcode(w); }
+        unlink => { root.form-unlink(); }
         case-link-index <=> root.form-case-link-index;
         case-link-name: root.form-case-link-name;
         case-units <=> root.form-case-units;

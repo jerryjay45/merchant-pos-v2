@@ -6,6 +6,7 @@ mod catalog;
 mod packaging;
 #[cfg(test)]
 mod packaging_tests;
+mod item_groups;
 mod products;
 mod stock;
 pub use products::ProductsDb;

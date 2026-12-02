@@ -75,6 +75,9 @@ export component Field inherits Rectangle {
     callback accepted();
     callback edited(string);
     property <bool> revealed: false;
+    // Bump this number to move the keyboard focus into the field (works across `if` blocks).
+    in property <int> focus-token: 0;
+    changed focus-token => { input.focus(); }
 
     public function focus-input() { input.focus(); }
 

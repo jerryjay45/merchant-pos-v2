@@ -1,0 +1,185 @@
+// Inventory > Alias & Variant Groups. The product dialog creates these groups while you add a
+// product; this page lists them and deletes the ones you no longer want.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { SearchBar, PagerBar, SmallButton } from "widgets.slint";
+
+export struct ItemGroupRowData {
+    name: string,
+    members: string,
+    cost: string,
+    price: string,
+    stock: string,
+}
+
+component HeaderText inherits Text {
+    color: Theme.accent;
+    font-size: 11px;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+export component ItemGroupsPage inherits Rectangle {
+    in property <[ItemGroupRowData]> rows;
+    /// 0 = alias groups, 1 = variant groups
+    in-out property <int> kind-index;
+    in-out property <string> search;
+    in property <string> range;
+    in property <bool> can-prev;
+    in property <bool> can-next;
+    in property <bool> loading;
+    in property <string> empty;
+    in property <string> status-text;
+    in property <bool> status-ok;
+
+    callback kind-changed();
+    callback search-submitted();
+    callback search-cleared();
+    callback prev();
+    callback next();
+    callback delete-group(int);
+
+    background: Theme.warm-white;
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 24px;
+
+        body := VerticalLayout {
+            y: 0px;
+            width: parent.width;
+            padding-left: max(20px, (parent.width - 880px) / 2);
+            padding-right: max(20px, (parent.width - 880px) / 2);
+            padding-top: 16px;
+            padding-bottom: 8px;
+            spacing: 14px;
+            alignment: start;
+
+            Rectangle {
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                height: card.preferred-height;
+
+                card := VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    Text { text: "Alias & variant groups"; color: Theme.accent-dark; font-size: 12px; font-weight: 800; }
+                    Text {
+                        text: root.kind-index == 0
+                            ? "Alias group: products with different barcodes that are really the same item. They share one cost and price."
+                            : "Variant group: flavours or sizes of one item. They share one cost, price and stock.";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Deleting a group never deletes its products. They stay, standalone, with the cost and price the group gave them.";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+
+                    // Alias | Variant
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 36px;
+                        for label[i] in ["Alias groups", "Variant groups"] : Rectangle {
+                            border-radius: 8px;
+                            border-width: 1.5px;
+                            border-color: Theme.accent;
+                            background: i == root.kind-index ? Theme.accent : white;
+                            Text {
+                                text: label;
+                                font-size: 13px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                color: i == root.kind-index ? Theme.accent-darker : Theme.label;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    if (root.kind-index != i) {
+                                        root.kind-index = i;
+                                        root.kind-changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SearchBar {
+                        text <=> root.search;
+                        placeholder: "Search groups by name...";
+                        submitted => { root.search-submitted(); }
+                        cleared => { root.search-cleared(); }
+                    }
+                    HorizontalLayout {
+                        height: 22px;
+                        padding-left: 8px;
+                        spacing: 10px;
+                        HeaderText { text: "GROUP"; horizontal-stretch: 1; }
+                        HeaderText { text: "PRODUCTS"; width: 90px; }
+                        HeaderText { text: "COST"; width: 80px; }
+                        HeaderText { text: "PRICE"; width: 80px; }
+                        HeaderText { text: root.kind-index == 1 ? "STOCK" : ""; width: 70px; }
+                        Rectangle { width: 64px; }
+                    }
+                    for g[i] in root.rows : Rectangle {
+                        height: 40px;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 2px;
+                            spacing: 10px;
+                            Text { text: g.name; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: g.members; width: 90px; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                            Text { text: g.cost; width: 80px; font-size: 12px; color: Theme.label; vertical-alignment: center; }
+                            Text { text: g.price; width: 80px; font-size: 12px; color: Theme.label; vertical-alignment: center; }
+                            Text { text: g.stock; width: 70px; font-size: 12px; color: g.stock.starts-with("-") ? Theme.red : Theme.label; vertical-alignment: center; }
+                            Rectangle {
+                                width: 64px;
+                                SmallButton {
+                                    width: 58px;
+                                    y: (parent.height - self.height) / 2;
+                                    text: "Delete";
+                                    tone: Theme.red;
+                                    hover-bg: Theme.red-light;
+                                    clicked => { root.delete-group(i); }
+                                }
+                            }
+                        }
+                    }
+                    if root.rows.length == 0 : Text {
+                        text: root.empty;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        height: 34px;
+                        vertical-alignment: center;
+                    }
+                    PagerBar {
+                        range: root.range;
+                        can-prev: root.can-prev;
+                        can-next: root.can-next;
+                        loading: root.loading;
+                        prev => { root.prev(); }
+                        next => { root.next(); }
+                    }
+                    if root.status-text != "" : Text {
+                        text: root.status-text;
+                        color: root.status-ok ? Theme.green : Theme.red;
+                        font-size: 12px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

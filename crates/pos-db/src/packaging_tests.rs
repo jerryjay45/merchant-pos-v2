@@ -615,3 +615,56 @@ fn interop_read_pair_from_python() {
     near(s.cost, 1.25);
     near(s.price, 1.80);
 }
+
+#[test]
+fn barcode_exists_ignores_case_and_spaces() {
+    let db = db();
+    add(&db, "ABC123", "ONE", 100, 150);
+    assert!(db.barcode_exists(" abc123 ").unwrap());
+    assert!(!db.barcode_exists("NOPE").unwrap());
+}
+
+/// A group nobody belongs to yet has cost 0. The first product put in it, new or existing, gives it
+/// its cost and price, through `save` (the dialog's path) as well as `add` / `update`.
+#[test]
+fn the_first_product_in_an_empty_group_gives_it_its_cost_through_save() {
+    use pos_core::GroupKind;
+    for (kind, table) in [(GroupKind::Variant, "variant_groups"), (GroupKind::Alias, "alias_groups")] {
+        let db = db();
+        let group = db.create_price_group(kind, "NEW GROUP").unwrap();
+        let cost_price = |db: &ProductsDb| -> (f64, f64) {
+            db.with_conn(|c| c.query_row(&format!("SELECT cost, selling_price FROM {table} WHERE id = ?1"), [group.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap())
+        };
+        assert_eq!(cost_price(&db), (0.0, 0.0));
+
+        // a new product, saved the way the dialog saves it
+        let mut p = w("M1", "MEMBER ONE", 500, 700);
+        match kind {
+            GroupKind::Variant => p.variant_group_id = Some(group.id),
+            GroupKind::Alias => p.alias_group_id = Some(group.id),
+        }
+        let m1 = db.save(None, &p, None, PCT).unwrap().id;
+        assert_eq!(cost_price(&db), (5.0, 7.0), "{table}: the first member sets the group's cost");
+
+        // a second member follows the group and leaves it alone
+        let mut q = w("M2", "MEMBER TWO", 900, 1200);
+        match kind {
+            GroupKind::Variant => q.variant_group_id = Some(group.id),
+            GroupKind::Alias => q.alias_group_id = Some(group.id),
+        }
+        db.save(None, &q, None, PCT).unwrap();
+        assert_eq!(cost_price(&db), (5.0, 7.0));
+        let _ = m1;
+
+        // an existing product moved into another empty group gives that group its cost too
+        let g2 = db.create_price_group(kind, "OTHER GROUP").unwrap();
+        let loose = add(&db, "L1", "LOOSE", 250, 350);
+        edit(&db, loose, |p| match kind {
+            GroupKind::Variant => p.variant_group_id = Some(g2.id),
+            GroupKind::Alias => p.alias_group_id = Some(g2.id),
+        })
+        .unwrap();
+        let (c, pr): (f64, f64) = db.with_conn(|c| c.query_row(&format!("SELECT cost, selling_price FROM {table} WHERE id = ?1"), [g2.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap());
+        assert_eq!((c, pr), (2.5, 3.5), "{table}: an existing product moved in sets the empty group's cost");
+    }
+}
