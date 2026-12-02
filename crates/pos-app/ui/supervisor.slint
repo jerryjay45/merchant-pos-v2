@@ -5,6 +5,7 @@ import { ProductForm } from "product_form.slint";
 import { GroupChooser } from "group_chooser.slint";
 import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
 import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
+import { StockSettingsPage } from "stock_settings_page.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
 
@@ -390,6 +391,13 @@ export component SupervisorWindow inherits Window {
     in property <string> error-text;
 
     // Add / Edit Product dialog (pos-app/src/product_form.rs fills these in)
+    in-out property <bool> ss-tracking;
+    in-out property <bool> ss-warning;
+    in-out property <string> ss-threshold;
+    in property <string> ss-status;
+    in property <bool> ss-status-ok;
+    callback ss-edited();
+    callback ss-save();
     in property <[ItemGroupRowData]> ig-rows;
     in-out property <int> ig-kind-index;
     in-out property <string> ig-search;
@@ -707,7 +715,18 @@ export component SupervisorWindow inherits Window {
                 next => { root.ig-next(); }
                 delete-group(i) => { root.ig-delete(i); }
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups")) : Rectangle {
+            if root.current-page == "stocksettings" && root.page-built : StockSettingsPage {
+                width: parent.width;
+                height: parent.height;
+                tracking <=> root.ss-tracking;
+                warning <=> root.ss-warning;
+                threshold <=> root.ss-threshold;
+                status-text: root.ss-status;
+                status-ok: root.ss-status-ok;
+                edited => { root.ss-edited(); }
+                save => { root.ss-save(); }
+            }
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;

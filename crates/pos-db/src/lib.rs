@@ -276,6 +276,20 @@ impl ConfigRepository for ConfigDb {
         Ok(())
     }
 
+    fn set_many(&self, pairs: &[(String, String)]) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        for (k, v) in pairs {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![k, v],
+            )
+            .map_err(storage)?;
+        }
+        tx.commit().map_err(storage)
+    }
+
     fn business(&self) -> Result<Business, StorageError> {
         let name: Option<String> = {
             let conn = self.conn.lock().map_err(storage)?;
@@ -328,6 +342,27 @@ impl ConfigRepository for ConfigDb {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn stock_settings_round_trip_and_read_what_python_wrote() {
+        use pos_core::StockSettings;
+        let db = ConfigDb::open_in_memory().unwrap();
+        // nothing stored yet: the Python defaults
+        assert_eq!(StockSettings::load(&db).unwrap(), StockSettings { tracking: false, low_warning: false, threshold: 5 });
+        let s = StockSettings { tracking: true, low_warning: true, threshold: 12 };
+        s.save(&db).unwrap();
+        assert_eq!(StockSettings::load(&db).unwrap(), s);
+        assert_eq!(db.get("stock_tracking").unwrap().as_deref(), Some("1"));
+        assert_eq!(db.get("low_stock_threshold").unwrap().as_deref(), Some("12"));
+        // saving again replaces, never duplicates
+        StockSettings { tracking: false, ..s }.save(&db).unwrap();
+        assert_eq!(db.get("stock_tracking").unwrap().as_deref(), Some("0"));
+        // a threshold the page cannot show is shown as the nearest one it can
+        for (stored, shown) in [("0", 1), ("5000", 999), ("abc", 5)] {
+            db.set("low_stock_threshold", stored).unwrap();
+            assert_eq!(StockSettings::load(&db).unwrap().threshold, shown, "stored {stored:?}");
+        }
+    }
     use super::*;
     use pos_core::{auth::legacy_password_hash, check_session_gate, new_password_hash, AuthError, AuthService};
     use std::sync::Arc;

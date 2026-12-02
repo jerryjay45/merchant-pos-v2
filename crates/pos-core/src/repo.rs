@@ -56,6 +56,8 @@ pub struct BusinessInfo {
 pub trait ConfigRepository: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<String>, StorageError>;
     fn set(&self, key: &str, value: &str) -> Result<(), StorageError>;
+    /// Writes several settings in ONE transaction: all of them or, on any error, none.
+    fn set_many(&self, pairs: &[(String, String)]) -> Result<(), StorageError>;
     fn business(&self) -> Result<Business, StorageError>;
 
     /// Writes the business row and the settings in ONE transaction: either everything is
@@ -108,6 +110,9 @@ impl<T: ConfigRepository + ?Sized> ConfigRepository for Arc<T> {
     }
     fn set(&self, k: &str, v: &str) -> Result<(), StorageError> {
         (**self).set(k, v)
+    }
+    fn set_many(&self, pairs: &[(String, String)]) -> Result<(), StorageError> {
+        (**self).set_many(pairs)
     }
     fn business(&self) -> Result<Business, StorageError> {
         (**self).business()

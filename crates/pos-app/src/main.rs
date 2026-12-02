@@ -18,6 +18,7 @@ use slint::ComponentHandle;
 
 mod groups;
 mod item_groups;
+mod stock_settings;
 mod stock;
 mod product_form;
 mod quick_keys;
@@ -565,5 +566,60 @@ mod ui_tests {
         assert_eq!(win.get_confirm_title().to_string(), "");
         assert!(win.get_ig_status().contains("DOVE 6 PACK") && win.get_ig_status().contains("Unlink"), "{}", win.get_ig_status());
         assert!(!win.get_ig_status_ok());
+    }
+    #[test]
+    fn stock_settings_load_validate_save_and_guard_logout() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use pos_core::ConfigRepository;
+        i_slint_backend_testing::init_no_event_loop();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+        });
+        ctx.config.set("stock_tracking", "1").unwrap();
+        ctx.config.set("low_stock_threshold", "8").unwrap();
+        let logged_out = Arc::new(AtomicBool::new(false));
+        let flag = logged_out.clone();
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), move || flag.store(true, Ordering::SeqCst)).unwrap();
+
+        // the page shows what is stored (Python defaults for what is not)
+        win.invoke_page_selected("stocksettings".into());
+        assert!(win.get_ss_tracking() && !win.get_ss_warning());
+        assert_eq!(win.get_ss_threshold().to_string(), "8");
+
+        // an unsaved edit is caught at logout, and nothing is logged out yet
+        win.set_ss_threshold("12".into());
+        win.invoke_ss_edited();
+        win.invoke_logout();
+        assert_eq!(win.get_confirm_title().to_string(), "Unsaved changes");
+        assert!(win.get_confirm_message().contains("Stock Settings"));
+        assert!(!logged_out.load(Ordering::SeqCst));
+        win.invoke_cancelled();
+
+        // a threshold outside 1..999 is refused and nothing is written
+        win.set_ss_threshold("0".into());
+        win.invoke_ss_save();
+        assert!(win.get_ss_status().contains("1 to 999") && !win.get_ss_status_ok(), "{}", win.get_ss_status());
+        assert_eq!(ctx.config.get("low_stock_threshold").unwrap().as_deref(), Some("8"));
+
+        // a good save writes all three together, the way Python reads them
+        win.set_ss_threshold(" 12 ".into());
+        win.set_ss_warning(true);
+        win.invoke_ss_save();
+        assert_eq!(win.get_ss_status().to_string(), "✓  Stock settings saved.");
+        assert_eq!(win.get_ss_threshold().to_string(), "12");
+        for (k, v) in [("stock_tracking", "1"), ("low_stock_warning", "1"), ("low_stock_threshold", "12")] {
+            assert_eq!(ctx.config.get(k).unwrap().as_deref(), Some(v), "{k}");
+        }
+        // saved, so logout goes straight through
+        win.invoke_logout();
+        assert!(logged_out.load(Ordering::SeqCst));
+
+        // turning tracking off and saving again replaces the stored value
+        win.set_ss_tracking(false);
+        win.invoke_ss_save();
+        assert_eq!(ctx.config.get("stock_tracking").unwrap().as_deref(), Some("0"));
     }
 }
