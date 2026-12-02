@@ -3545,6 +3545,7 @@ name = "pos-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "i-slint-backend-testing",
  "pos-core",
  "pos-db",
  "slint",

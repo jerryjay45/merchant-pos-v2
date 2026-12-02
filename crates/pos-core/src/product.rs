@@ -101,6 +101,8 @@ pub trait ProductRepository: Send + Sync {
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError>;
     /// How a product sits in a case/single pair.
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError>;
+    /// Is this barcode already used by a product? (For the Generate button.)
+    fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError>;
     /// Returns false when the product doesn't exist.
     fn delete(&self, id: i64) -> Result<bool, StorageError>;
 }
@@ -138,6 +140,9 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError> {
         (**self).pack_info(id)
+    }
+    fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
+        (**self).barcode_exists(barcode)
     }
     fn delete(&self, id: i64) -> Result<bool, StorageError> {
         (**self).delete(id)

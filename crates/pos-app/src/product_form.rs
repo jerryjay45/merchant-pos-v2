@@ -6,9 +6,11 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::{
-    fmt_percent, format_money, parse_cost, parse_date, price_case, price_from_markup, price_hint, savings_cents,
-    warnings_for_edit, CaseLink, CaseSetting, ConfigRepository, DiscountLevel, DiscountSetting, Group, GroupKind, Membership,
-    PriceGroup, PriceMode, ProductDetail, ProductDraft, ProductQuery, ProductRepository, SlotSetting, SlotSource, Unit,
+    case_preview, fmt_percent, format_money, free_in_store_barcode, join_question, parse_cost, parse_date, price_case,
+    price_from_markup, price_hint, savings_cents, single_preview, warnings_for_edit, CaseLink, CaseSetting, ConfigRepository,
+    DiscountLevel, DiscountSetting, Group, GroupKind, JoinGroup, Master, Membership, NewCase, NewGroupCase, NewSingle, PackInfo, PackRole,
+    Packaging, PriceGroup, PriceMode, ProductDetail, ProductDraft, ProductQuery, ProductRepository, ProductWrite, SingleMode,
+    SlotSetting, SlotSource, Unit,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
@@ -19,8 +21,34 @@ enum Pending {
     None,
     Delete { id: i64, close_form: bool },
     BarcodeChange,
+    /// A single cut from a case is joining a group: the group takes over as master.
+    JoinGroup,
+    /// Unlink the case being edited from its single.
+    Unlink { id: i64 },
     /// Only an OK button: nothing to decide.
     Notice,
+}
+
+/// What a row of the "Made of" list means (`form-case-kind` in the window carries the number).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaseKind {
+    /// A single is cut from this case; the case is the master.
+    NewSingle = 0,
+    ExistingSingle = 1,
+    Group = 2,
+    Unlinked = 3,
+}
+
+impl CaseKind {
+    fn label(self, editing_pair: bool) -> &'static str {
+        match self {
+            CaseKind::NewSingle if editing_pair => "The single cut from this case",
+            CaseKind::NewSingle => "A new single (this case is the master)",
+            CaseKind::ExistingSingle => "An existing single product",
+            CaseKind::Group => "A variant group (a mixed case)",
+            CaseKind::Unlinked => "Not linked (cost typed above)",
+        }
+    }
 }
 
 /// The cost and price a member of a priced alias/variant group started with. While the cost and
@@ -47,6 +75,12 @@ struct CaseChooser {
 }
 
 struct Form {
+    /// What each row of "Made of" means, in the order shown.
+    made_of: Vec<CaseKind>,
+    /// How the product being edited sits in a case/single pair.
+    pack: Option<PackInfo>,
+    /// The person has confirmed that the group takes over (asked once per save).
+    join_ok: bool,
     /// What the case is made of, and how it is shown on the picker button.
     case_parent: Option<(CaseLink, String)>,
     case_chooser: Option<CaseChooser>,
@@ -87,6 +121,15 @@ fn kind_title(kind: GroupKind) -> &'static str {
 
 fn list(repo: &dyn ProductRepository, kind: GroupKind) -> Vec<PriceGroup> {
     repo.price_groups(kind).unwrap_or_default()
+}
+
+/// `12`, `12.5`, `12,5` or `12 %` -> a percentage; empty is 0.
+fn parse_pct(text: &str) -> Option<f64> {
+    let t = text.trim().trim_end_matches('%').trim().replace(',', ".");
+    if t.is_empty() {
+        return Some(0.0);
+    }
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 fn today() -> String {
@@ -222,8 +265,57 @@ impl Env {
 
     /// Live selling price under the cost box.
     fn recalc(&self, win: &SupervisorWindow) {
-        if win.get_form_case() && win.get_form_case_link_index() != 0 {
-            return self.recalc_case(win);
+        if win.get_form_case() {
+            match self.case_kind(win) {
+                CaseKind::ExistingSingle | CaseKind::Group => return self.recalc_case(win),
+                CaseKind::NewSingle => {
+                    self.recalc_regular(win);
+                    return self.refresh_single_preview(win);
+                }
+                CaseKind::Unlinked => {}
+            }
+        }
+        self.recalc_regular(win);
+        self.refresh_pk(win);
+    }
+
+    /// Which row of "Made of" is chosen.
+    fn case_kind(&self, win: &SupervisorWindow) -> CaseKind {
+        let f = self.form.borrow();
+        usize::try_from(win.get_form_case_link_index()).ok().and_then(|i| f.made_of.get(i)).copied().unwrap_or(CaseKind::ExistingSingle)
+    }
+
+    /// The price the form would save for this product from its cost and markup group: the group's
+    /// own price while the cost is still the group's.
+    fn current_price_cents(&self, win: &SupervisorWindow, cost_cents: i64) -> i64 {
+        if self.at_baseline(win, cost_cents) {
+            if let Some(b) = &self.form.borrow().baseline {
+                return b.price_cents;
+            }
+        }
+        price_from_markup(cost_cents, self.group_markup(win.get_form_group_index()).unwrap_or(0.0))
+    }
+
+    fn recalc_regular(&self, win: &SupervisorWindow) {
+        // A single cut from a case follows the case: its numbers are shown, not recalculated.
+        let follower = {
+            let f = self.form.borrow();
+            matches!(f.pack.as_ref().map(|i| i.role), Some(PackRole::SingleFollower)) && f.alias_id.is_none() && f.variant_id.is_none()
+        };
+        if follower {
+            let (price, case_name) = {
+                let f = self.form.borrow();
+                (
+                    f.editing.as_ref().map_or(0, |p| p.price_cents),
+                    f.pack.as_ref().and_then(|i| i.case.as_ref()).map(|c| c.name.clone()).unwrap_or_default(),
+                )
+            };
+            let symbol = self.form.borrow().symbol.clone();
+            win.set_form_cost_locked(true);
+            win.set_form_case_hint("".into());
+            win.set_form_price_text(format_money(price, &symbol).into());
+            win.set_form_price_hint(format!("Follows the case {case_name}. Change the case to change this cost and price.").into());
+            return;
         }
         win.set_form_cost_locked(false);
         win.set_form_case_hint("".into());
@@ -260,6 +352,133 @@ impl Env {
                 win.set_form_price_hint("".into());
             }
         }
+    }
+
+    /// "Also add a case of this item": the live preview line, and whether the choice of
+    /// "all of the variant group" is offered.
+    fn refresh_pk(&self, win: &SupervisorWindow) {
+        let variant = self.form.borrow().variant_id;
+        win.set_form_pk_group_available(win.get_form_pk_available() && variant.is_some());
+        if !win.get_form_pk_available() || !win.get_form_pk_on() {
+            win.set_form_pk_hint("".into());
+            return;
+        }
+        let symbol = self.form.borrow().symbol.clone();
+        let Some(units) = win.get_form_pk_units().trim().parse::<u32>().ok().filter(|u| *u >= 1) else {
+            return win.set_form_pk_hint("Enter how many units are in the case.".into());
+        };
+        let mode = match win.get_form_pk_mode_index() {
+            1 => match parse_pct(&win.get_form_pk_discount()) {
+                Some(percent) => PriceMode::PackDiscount { percent },
+                None => return win.set_form_pk_hint("Enter the pack discount %.".into()),
+            },
+            2 => PriceMode::Manual,
+            _ => PriceMode::Markup,
+        };
+        let group_scope = win.get_form_pk_group_available() && win.get_form_pk_scope_index() == 1;
+        let (unit_cost, unit_price) = match (group_scope, variant) {
+            (true, Some(gid)) => match list(&*self.ctx.products, GroupKind::Variant).into_iter().find(|g| g.id == gid) {
+                Some(g) => (g.cost_cents, g.price_cents),
+                None => (0, 0),
+            },
+            _ => {
+                let cost = parse_cost(&win.get_form_cost()).unwrap_or(0);
+                (cost, self.current_price_cents(win, cost))
+            }
+        };
+        let typed = parse_cost(&win.get_form_pk_price()).unwrap_or(0);
+        let hint = case_preview(
+            unit_cost as f64 / 100.0,
+            unit_price as f64 / 100.0,
+            units,
+            mode,
+            typed as f64 / 100.0,
+            self.case_profit_pct(),
+            &symbol,
+        );
+        win.set_form_pk_hint(hint.into());
+    }
+
+    /// Case with a new single: the line under "Single's price".
+    fn refresh_single_preview(&self, win: &SupervisorWindow) {
+        let symbol = self.form.borrow().symbol.clone();
+        let Some(units) = win.get_form_case_units().trim().parse::<u32>().ok().filter(|u| *u >= 1) else {
+            return win.set_form_sg_hint("Enter how many units are in the case.".into());
+        };
+        let mode = if win.get_form_sg_mode_index() == 1 {
+            SingleMode::Manual
+        } else {
+            match parse_pct(&win.get_form_sg_premium()) {
+                Some(premium_pct) => SingleMode::Follow { premium_pct },
+                None => return win.set_form_sg_hint("Enter the single's premium %, like 20.".into()),
+            }
+        };
+        let cost = parse_cost(&win.get_form_cost()).unwrap_or(0);
+        let price = self.current_price_cents(win, cost);
+        let typed = parse_cost(&win.get_form_sg_price()).unwrap_or(0);
+        win.set_form_sg_hint(single_preview(cost as f64 / 100.0, price as f64 / 100.0, units, mode, typed as f64 / 100.0, &symbol).into());
+    }
+
+    /// How the product being edited sits in a case/single pair decides what the dialog offers:
+    /// the rows of "Made of", whether the type is locked, the blue info strip and Unlink.
+    fn setup_pack(&self, win: &SupervisorWindow, editing: &Option<ProductDetail>) -> Option<PackInfo> {
+        let info = editing.as_ref().and_then(|p| self.ctx.products.pack_info(p.id).ok());
+        let role = info.as_ref().map_or(PackRole::None, |i| i.role);
+        let is_case_row = editing.as_ref().is_some_and(|p| p.case.is_some());
+        let kinds: Vec<CaseKind> = match role {
+            PackRole::CaseMaster => vec![CaseKind::NewSingle],
+            PackRole::CaseOfSingle | PackRole::CaseOfVariantGroup => vec![CaseKind::ExistingSingle, CaseKind::Group],
+            _ if is_case_row => vec![CaseKind::Unlinked, CaseKind::ExistingSingle, CaseKind::Group],
+            _ => vec![CaseKind::NewSingle, CaseKind::ExistingSingle, CaseKind::Group],
+        };
+        let pair = role == PackRole::CaseMaster;
+        let labels: Vec<SharedString> = kinds.iter().map(|k| SharedString::from(k.label(pair))).collect();
+        win.set_form_made_of_options(ModelRc::new(VecModel::from(labels)));
+        self.form.borrow_mut().made_of = kinds;
+
+        let symbol = self.currency();
+        let m = |c: i64| format_money(c, &symbol);
+        let text = match (&info, role) {
+            (Some(i), PackRole::CaseMaster) => i.single.as_ref().map(|s| {
+                format!("A case with a single cut from it: {} ({}). This case is the master; the single follows it.", s.name, s.barcode)
+            }),
+            (Some(i), PackRole::CaseOfSingle) => i.single.as_ref().map(|s| {
+                let units = editing.as_ref().and_then(|p| p.case.as_ref()).map_or(1, |c| c.units);
+                format!("A case of {} ×{units}. Its cost and price follow that single.", s.name)
+            }),
+            (_, PackRole::CaseOfVariantGroup) => Some("A case of a whole variant group (a mixed case). Its cost and price follow the group.".to_string()),
+            (Some(i), PackRole::SingleMaster) => {
+                let list: Vec<String> = i.cases.iter().map(|c| format!("{} ×{}", c.name, c.case.as_ref().map_or(1, |k| k.units))).collect();
+                Some(format!("This item is the single of: {}. Edit each case from the Products list.", list.join(", ")))
+            }
+            (Some(i), PackRole::SingleFollower) => i.case.as_ref().map(|c| {
+                let units = c.case.as_ref().map_or(1, |k| k.units);
+                format!(
+                    "A single cut from {} ×{units} ({}). Its cost and price follow the case; edit the case to change them. \
+                     Choosing an alias or variant group hands control to the group.",
+                    c.name,
+                    m(c.price_cents)
+                )
+            }),
+            _ => None,
+        };
+        win.set_form_pack_info(text.unwrap_or_default().into());
+        win.set_form_can_unlink(matches!(role, PackRole::CaseMaster | PackRole::CaseOfSingle | PackRole::CaseOfVariantGroup));
+        win.set_form_type_locked(matches!(
+            role,
+            PackRole::CaseMaster | PackRole::CaseOfSingle | PackRole::CaseOfVariantGroup | PackRole::SingleMaster | PackRole::SingleFollower
+        ));
+        win.set_form_pk_available(!is_case_row && matches!(role, PackRole::None | PackRole::SingleMaster));
+        win.set_form_pk_on(false);
+        win.set_form_pk_scope_index(0);
+        win.set_form_pk_units("".into());
+        win.set_form_pk_name("".into());
+        win.set_form_pk_barcode("".into());
+        win.set_form_pk_discount("".into());
+        win.set_form_pk_price("".into());
+        win.set_form_pk_mode_index(0);
+        win.set_form_pk_hint("".into());
+        info
     }
 
     fn group_name(&self, kind: GroupKind, id: Option<i64>) -> String {
@@ -299,7 +518,8 @@ impl Env {
         self.fill_slot(win, 2, &discounts.slot2, &levels);
         win.set_form_stack(discounts.stack);
         let (case, price) = editing.as_ref().map(|p| (p.case.clone(), p.price_cents)).unwrap_or((None, 0));
-        self.fill_case(win, &case, price);
+        let info = self.setup_pack(win, &editing);
+        self.fill_case(win, &case, price, &info);
 
         let (title, notice, barcode, name, cost, gct, group_index) = match &editing {
             Some(p) => (
@@ -333,6 +553,8 @@ impl Env {
                 _ => None,
             };
             f.editing = editing;
+            f.pack = info;
+            f.join_ok = false;
             f.groups = groups;
             f.levels = levels;
             f.chooser = None;
@@ -406,16 +628,20 @@ impl Env {
         }
     }
 
+    /// The case settings for "made of an existing single / a variant group / not linked". A new
+    /// single (this case is the master) goes through `Packaging`, not through here.
     fn read_case(&self, win: &SupervisorWindow) -> Result<Option<CaseSetting>, String> {
         if !win.get_form_case() {
             return Ok(None);
         }
-        let link = match win.get_form_case_link_index() {
-            0 => None,
-            n => {
+        let kind = self.case_kind(win);
+        let link = match kind {
+            CaseKind::NewSingle => return Ok(None),
+            CaseKind::Unlinked => None,
+            CaseKind::ExistingSingle | CaseKind::Group => {
                 let parent = self.form.borrow().case_parent.as_ref().map(|(l, _)| *l);
                 Some(parent.ok_or_else(|| {
-                    if n == 1 { "Choose the single product this case is made of." } else { "Choose the variant group this case is made of." }
+                    if kind == CaseKind::ExistingSingle { "Choose the single product this case is made of." } else { "Choose the variant group this case is made of." }
                         .to_string()
                 })?)
             }
@@ -427,17 +653,8 @@ impl Env {
             .map_err(|_| "Enter how many units are in the case, like 12.".to_string())?;
         let mode = if link.is_some() { self.read_case_mode(win)? } else { PriceMode::Markup };
         let mut case = CaseSetting::new(link, units, mode);
-        // What this form does not edit yet is kept as loaded: which side is the master, how the
-        // single is priced, and whether a variant group's case follows the group's discount.
-        let old = self.form.borrow().editing.as_ref().and_then(|d| d.case.clone());
-        match &old {
-            Some(old) if old.link == link => {
-                case.master = old.master;
-                case.single_mode = old.single_mode;
-                case.follow_group_discount = old.follow_group_discount;
-            }
-            _ => case.follow_group_discount = matches!(link, Some(CaseLink::VariantGroup(_))),
-        }
+        // A case of a variant group follows the group's discount, or keeps its own (the default).
+        case.follow_group_discount = kind == CaseKind::Group && win.get_form_case_disc_index() == 1;
         Ok(Some(case))
     }
 
@@ -516,6 +733,7 @@ impl Env {
     }
 
     /// The case checkbox, "Made of", units or price mode changed.
+    /// The type bar, "Made of", units, price mode or discount choice changed.
     fn case_changed(&self, win: &SupervisorWindow) {
         if win.get_form_case() {
             // a case is neither in an alias group nor in a variant group
@@ -526,12 +744,14 @@ impl Env {
                 f.baseline = None;
             }
             self.show_group_names(win);
+            let kind = self.case_kind(win);
+            win.set_form_case_kind(kind as i32);
             // the chosen single / group has to match "Made of"
             let keep = {
                 let f = self.form.borrow();
                 matches!(
-                    (&f.case_parent, win.get_form_case_link_index()),
-                    (Some((CaseLink::Product(_), _)), 1) | (Some((CaseLink::VariantGroup(_), _)), 2)
+                    (&f.case_parent, kind),
+                    (Some((CaseLink::Product(_), _)), CaseKind::ExistingSingle) | (Some((CaseLink::VariantGroup(_), _)), CaseKind::Group)
                 )
             };
             if !keep {
@@ -542,14 +762,41 @@ impl Env {
         self.recalc(win);
     }
 
-    fn fill_case(&self, win: &SupervisorWindow, case: &Option<CaseSetting>, price_cents: i64) {
-        let (on, link_index, units, mode_index, discount, parent) = match case {
-            None => (false, 1, String::new(), 0, String::new(), None),
+    fn fill_case(&self, win: &SupervisorWindow, case: &Option<CaseSetting>, price_cents: i64, info: &Option<PackInfo>) {
+        // sensible defaults for the single's panel
+        win.set_form_sg_name("".into());
+        win.set_form_sg_barcode("".into());
+        win.set_form_sg_mode_index(0);
+        win.set_form_sg_premium("".into());
+        win.set_form_sg_price("".into());
+        win.set_form_sg_locked(false);
+        win.set_form_sg_hint("".into());
+        win.set_form_case_disc_index(0);
+        let (on, kind, units, mode_index, discount, parent) = match case {
+            None => (false, CaseKind::NewSingle, String::new(), 0, String::new(), None),
+            Some(c) if c.master == Master::Case => {
+                // the case is the master and a single was cut from it
+                let single = info.as_ref().and_then(|i| i.single.as_ref());
+                win.set_form_sg_name(single.map(|s| s.name.clone()).unwrap_or_default().into());
+                win.set_form_sg_barcode(single.map(|s| s.barcode.clone()).unwrap_or_default().into());
+                win.set_form_sg_locked(true);
+                match c.single_mode {
+                    SingleMode::Follow { premium_pct } => {
+                        win.set_form_sg_mode_index(0);
+                        win.set_form_sg_premium(if premium_pct > 0.0 { fmt_percent(premium_pct) } else { String::new() }.into());
+                    }
+                    SingleMode::Manual => {
+                        win.set_form_sg_mode_index(1);
+                        win.set_form_sg_price(single.map(|s| cost_text(s.price_cents)).unwrap_or_default().into());
+                    }
+                }
+                (true, CaseKind::NewSingle, c.units.to_string(), 0, String::new(), None)
+            }
             Some(c) => {
-                let (link_index, parent) = match c.link {
-                    None => (0, None),
+                let (kind, parent) = match c.link {
+                    None => (CaseKind::Unlinked, None),
                     Some(CaseLink::Product(id)) => (
-                        1,
+                        CaseKind::ExistingSingle,
                         self.ctx
                             .products
                             .get(id)
@@ -558,23 +805,26 @@ impl Env {
                             .map(|p| (CaseLink::Product(id), format!("{}  ·  {}", p.name, p.barcode))),
                     ),
                     Some(CaseLink::VariantGroup(id)) => (
-                        2,
+                        CaseKind::Group,
                         list(&*self.ctx.products, GroupKind::Variant)
                             .into_iter()
                             .find(|g| g.id == id)
                             .map(|g| (CaseLink::VariantGroup(id), g.name)),
                     ),
                 };
+                win.set_form_case_disc_index(i32::from(c.follow_group_discount));
                 let (mode_index, discount) = match c.mode {
                     PriceMode::Markup => (0, String::new()),
                     PriceMode::PackDiscount { percent } => (1, fmt_percent(percent)),
                     PriceMode::Manual => (2, String::new()),
                 };
-                (true, link_index, c.units.to_string(), mode_index, discount, parent)
+                (true, kind, c.units.to_string(), mode_index, discount, parent)
             }
         };
+        let link_index = self.form.borrow().made_of.iter().position(|k| *k == kind).unwrap_or(0) as i32;
         self.form.borrow_mut().case_parent = parent;
         win.set_form_case(on);
+        win.set_form_case_kind(kind as i32);
         win.set_form_case_link_index(link_index);
         win.set_form_case_units(units.into());
         win.set_form_case_mode_index(mode_index);
@@ -584,7 +834,7 @@ impl Env {
     }
 
     fn open_case_chooser(&self, win: &SupervisorWindow) {
-        let products = win.get_form_case_link_index() == 1;
+        let products = self.case_kind(win) == CaseKind::ExistingSingle;
         self.form.borrow_mut().case_chooser = Some(CaseChooser { products, shown: Vec::new() });
         win.set_chooser_search("".into());
         win.set_chooser_error("".into());
@@ -772,6 +1022,76 @@ impl Env {
 
     // ── saving ──
 
+    /// "Made of: a new single" or "Also add a case of this item": what the form asks the database to
+    /// create besides the product itself. `write` is adjusted where the pair needs it.
+    fn read_packaging(&self, win: &SupervisorWindow, editing: &Option<ProductDetail>, write: &mut ProductWrite) -> Result<Option<Packaging>, String> {
+        let role = self.form.borrow().pack.as_ref().map_or(PackRole::None, |i| i.role);
+        let units_of = |text: SharedString| -> Result<u32, String> {
+            text.trim().parse::<u32>().map_err(|_| "Enter how many units are in the case, like 12.".to_string())
+        };
+        if win.get_form_case() {
+            if self.case_kind(win) != CaseKind::NewSingle {
+                return Ok(None);
+            }
+            let units = units_of(win.get_form_case_units())?;
+            let mode = if win.get_form_sg_mode_index() == 1 {
+                SingleMode::Manual
+            } else {
+                SingleMode::Follow {
+                    premium_pct: parse_pct(&win.get_form_sg_premium()).ok_or_else(|| "Enter the single's premium % as a number, like 20.".to_string())?,
+                }
+            };
+            let typed = if mode == SingleMode::Manual {
+                parse_cost(&win.get_form_sg_price()).map_err(|e| e.to_string())?
+            } else {
+                0
+            };
+            if role == PackRole::CaseMaster {
+                let old = editing.as_ref().and_then(|p| p.case.clone()).ok_or_else(|| "This case has lost its link. Close the dialog and open it again.".to_string())?;
+                write.case = Some(CaseSetting { units, single_mode: mode, ..old });
+                return Ok(Some(Packaging::PairEdit { single_price_cents: (mode == SingleMode::Manual).then_some(typed) }));
+            }
+            return Ok(Some(Packaging::AddSingle(NewSingle {
+                units,
+                barcode: win.get_form_sg_barcode().to_string(),
+                name: win.get_form_sg_name().to_string(),
+                mode,
+                price_cents: typed,
+            })));
+        }
+        let (alias, variant) = {
+            let f = self.form.borrow();
+            (f.alias_id, f.variant_id)
+        };
+        if role == PackRole::SingleFollower {
+            // choosing a group hands control to it; the case is priced from the group by markup
+            return Ok((alias.is_some() || variant.is_some()).then(|| Packaging::JoinGroup(JoinGroup { mode: PriceMode::Markup, price_cents: 0 })));
+        }
+        if !(win.get_form_pk_available() && win.get_form_pk_on()) {
+            return Ok(None);
+        }
+        let units = units_of(win.get_form_pk_units())?;
+        let (mode, typed) = match win.get_form_pk_mode_index() {
+            1 => {
+                let text = win.get_form_pk_discount();
+                if text.trim().is_empty() {
+                    return Err("Enter the pack discount as a number, like 10 or 7.5.".to_string());
+                }
+                let percent = parse_pct(&text).ok_or_else(|| "Enter the pack discount as a number, like 10 or 7.5.".to_string())?;
+                (PriceMode::PackDiscount { percent }, 0)
+            }
+            2 => (PriceMode::Manual, parse_cost(&win.get_form_pk_price()).map_err(|e| e.to_string())?),
+            _ => (PriceMode::Markup, 0),
+        };
+        let case = NewCase { units, barcode: win.get_form_pk_barcode().to_string(), name: win.get_form_pk_name().to_string(), mode, price_cents: typed };
+        Ok(Some(match variant {
+            Some(variant_group_id) if win.get_form_pk_group_available() && win.get_form_pk_scope_index() == 1 => {
+                Packaging::AddGroupCase(NewGroupCase { variant_group_id, case })
+            }
+            _ => Packaging::AddCase(case),
+        }))
+    }
+
     /// Validates the form, asks about anything risky (once), then stores it.
     fn save(&self, win: &SupervisorWindow, confirmed: bool) {
         let cost_cents = match parse_cost(&win.get_form_cost()) {
@@ -806,7 +1126,7 @@ impl Env {
             Err(e) => return win.set_form_error(e.to_string().into()),
         };
         // A case with a typed price keeps exactly that price (its cost still follows the single).
-        if let Some(CaseSetting { link: Some(_), mode: PriceMode::Manual, .. }) = &write.case {
+        if let Some(CaseSetting { link: Some(_), mode: PriceMode::Manual, master: Master::Single, .. }) = &write.case {
             match parse_cost(&win.get_form_case_price()) {
                 Ok(p) => write.price_cents = p,
                 Err(e) => return win.set_form_error(e.to_string().into()),
@@ -820,6 +1140,15 @@ impl Env {
         }
 
         let editing = self.form.borrow().editing.clone();
+        let packaging = match self.read_packaging(win, &editing, &mut write) {
+            Ok(k) => k,
+            Err(msg) => return win.set_form_error(msg.into()),
+        };
+        if let Some(k) = &packaging {
+            if let Err(e) = k.validate() {
+                return win.set_form_error(e.to_string().into());
+            }
+        }
         if let (Some(original), false) = (&editing, confirmed) {
             if let Some(w) = warnings_for_edit(original, &draft).first() {
                 return self.ask(win, Pending::BarcodeChange, "Change barcode?", &w.message(), "Change it", true);
@@ -827,35 +1156,127 @@ impl Env {
         }
 
         let pct = self.case_profit_pct();
-        let result = match &editing {
-            Some(p) => self.ctx.products.update(p.id, &write, pct),
-            None => self.ctx.products.add(&write, pct).map(|_| Default::default()),
-        };
-        match result {
+        // A single cut from a case joins a group: the group takes over, so say what changes first.
+        if let (Some(Packaging::JoinGroup(join)), Some(p)) = (&packaging, &editing) {
+            if !self.form.borrow().join_ok {
+                let group = match (variant_group_id, alias_group_id) {
+                    (Some(v), _) => (GroupKind::Variant, v),
+                    (None, Some(a)) => (GroupKind::Alias, a),
+                    (None, None) => return,
+                };
+                return match self.ctx.products.preview_join_group(p.id, group, join, pct) {
+                    Ok(preview) => {
+                        let q = join_question(&preview, &self.currency());
+                        self.ask(win, Pending::JoinGroup, "The group takes over", &q, "Join the group", true)
+                    }
+                    Err(e) => win.set_form_error(e.to_string().into()),
+                };
+            }
+        }
+
+        let joined = matches!(packaging, Some(Packaging::JoinGroup(_)));
+        let id = editing.as_ref().map(|p| p.id);
+        match self.ctx.products.save(id, &write, packaging.as_ref(), pct) {
             Ok(outcome) => {
+                self.form.borrow_mut().join_ok = false;
                 win.set_form_open(false);
                 (self.reload)();
-                let n = outcome.repriced_cases.len();
+                let mut lines: Vec<String> = Vec::new();
+                let n = outcome.update.repriced_cases.len();
                 if n > 0 {
                     let symbol = self.currency();
                     let plural = if n == 1 { "" } else { "s" };
-                    let msg = match &outcome.group_sync {
+                    lines.push(match &outcome.update.group_sync {
                         Some(g) => format!(
                             "Cost ({}) and price ({}) synced to the group {}.\nLinked case product{plural} repriced: {}",
                             format_money(g.cost_cents, &symbol),
                             format_money(g.price_cents, &symbol),
                             g.group_name,
-                            outcome.repriced_cases.join(", ")
+                            outcome.update.repriced_cases.join(", ")
                         ),
-                        None => format!(
-                            "Cost change cascaded to {n} linked case product{plural}.\n\
-                             Case selling prices have been recalculated."
-                        ),
-                    };
-                    self.ask(win, Pending::Notice, "Case Prices Updated", &msg, "OK", false);
+                        None => format!("Cost change cascaded to {n} linked case product{plural}.\nCase selling prices have been recalculated."),
+                    });
+                }
+                if let Some(name) = &outcome.update.repriced_single {
+                    lines.push(format!("The single {name} was repriced to follow its case."));
+                }
+                if outcome.moved_stock != 0 {
+                    let units = outcome.moved_stock.abs();
+                    let plural = if units == 1 { "" } else { "s" };
+                    lines.push(if joined {
+                        format!("{units} unit{plural} of stock moved into the group's shared stock.")
+                    } else {
+                        format!("{units} unit{plural} of stock moved to the new single.")
+                    });
+                }
+                if !lines.is_empty() {
+                    let title = if n > 0 && lines.len() == 1 { "Case Prices Updated" } else { "Saved" };
+                    self.ask(win, Pending::Notice, title, &lines.join("\n\n"), "OK", false);
                 }
             }
             Err(e) => win.set_form_error(e.to_string().into()),
+        }
+    }
+
+    /// Generate: an in-store barcode no product uses (and not the other barcodes on this form).
+    fn generate_barcode(&self, win: &SupervisorWindow, which: i32) {
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+        let on_form: Vec<String> = [win.get_form_barcode(), win.get_form_sg_barcode(), win.get_form_pk_barcode()]
+            .into_iter()
+            .map(|b| pos_core::clean_code(&b))
+            .collect();
+        let repo = &self.ctx.products;
+        let code = free_in_store_barcode(seed, |c| on_form.iter().any(|b| b == c) || repo.barcode_exists(c).unwrap_or(true));
+        match code {
+            Some(code) if which == 0 => win.set_form_pk_barcode(code.into()),
+            Some(code) => win.set_form_sg_barcode(code.into()),
+            None => win.set_form_error("Could not find a free barcode. Try again.".into()),
+        }
+        self.refresh_pk(win);
+    }
+
+    /// The Unlink button: ask first, then both products stay with the prices they have.
+    fn ask_unlink(&self, win: &SupervisorWindow) {
+        let id = self.form.borrow().editing.as_ref().map(|p| p.id);
+        if let Some(id) = id {
+            self.ask(
+                win,
+                Pending::Unlink { id },
+                "Unlink?",
+                "Both products stay as ordinary products with the prices they have now. Nothing is deleted, and changing one no longer changes the other.",
+                "Unlink",
+                true,
+            );
+        }
+    }
+
+    fn do_unlink(&self, win: &SupervisorWindow, id: i64) {
+        let detail = match self.ctx.products.get(id) {
+            Ok(Some(d)) => d,
+            Ok(None) => return (self.reload)(),
+            Err(e) => return win.set_form_error(format!("Could not read the product: {e}").into()),
+        };
+        let write = ProductWrite {
+            barcode: detail.barcode.clone(),
+            name: detail.name.clone(),
+            cost_cents: detail.cost_cents,
+            price_cents: detail.price_cents,
+            group_id: detail.group_id,
+            alias_group_id: detail.alias_group_id,
+            variant_group_id: detail.variant_group_id,
+            gct: detail.gct,
+            discounts: detail.discounts.clone(),
+            case: detail.case.clone(),
+        };
+        match self.ctx.products.save(Some(id), &write, Some(&Packaging::Unlink), self.case_profit_pct()) {
+            Ok(_) => {
+                win.set_form_open(false);
+                (self.reload)();
+            }
+            Err(e) => {
+                win.set_form_open(true);
+                win.set_form_error(e.to_string().into());
+            }
         }
     }
 
@@ -876,6 +1297,9 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
         weak: win.as_weak(),
         ctx,
         form: Rc::new(RefCell::new(Form {
+            made_of: Vec::new(),
+            pack: None,
+            join_ok: false,
             case_parent: None,
             case_chooser: None,
             editing: None,
@@ -915,6 +1339,12 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
         })
     });
 
+    let e = env.clone();
+    win.on_form_pack_changed(move || e.with(|e, w| e.recalc(w)));
+    let e = env.clone();
+    win.on_form_generate_barcode(move |which| e.with(|e, w| e.generate_barcode(w, which)));
+    let e = env.clone();
+    win.on_form_unlink(move || e.with(|e, w| e.ask_unlink(w)));
     let e = env.clone();
     win.on_form_case_changed(move || e.with(|e, w| e.case_changed(w)));
     let e = env.clone();
@@ -972,6 +1402,11 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
                 }
             },
             Pending::BarcodeChange => e.save(w, true),
+            Pending::JoinGroup => {
+                e.form.borrow_mut().join_ok = true;
+                e.save(w, true);
+            }
+            Pending::Unlink { id } => e.do_unlink(w, id),
             Pending::Notice => {}
             // not one of this dialog's questions: another page's Yes/No box
             Pending::None => {

@@ -308,6 +308,14 @@ impl ProductRepository for ProductsDb {
         crate::packaging::preview_join_group(&conn, single_id, group, join, case_profit_pct)
     }
 
+    fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row("SELECT 1 FROM products WHERE barcode = ?1", [pos_core::clean_code(barcode)], |_| Ok(()))
+            .optional()
+            .map(|r| r.is_some())
+            .map_err(storage)
+    }
+
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         crate::packaging::pack_info(&conn, id)

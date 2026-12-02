@@ -351,3 +351,127 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
         Err(e) => win.set_error_text(format!("Could not open the window: {e}").into()),
     }
 }
+
+#[cfg(test)]
+mod ui_tests {
+    use std::sync::Arc;
+
+    use pos_core::{PackRole, ProductRepository, Role, User};
+    use pos_db::{ConfigDb, ProductsDb, UsersDb};
+
+    use crate::{supervisor, SupervisorWindow};
+
+    fn window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
+        i_slint_backend_testing::init_no_event_loop();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+        });
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        (win, ctx)
+    }
+
+    fn id_of(ctx: &supervisor::Ctx, barcode: &str) -> i64 {
+        let page = ctx.products.list(&pos_core::ProductQuery { search: barcode.into(), limit: 10, offset: 0 }).unwrap();
+        page.rows.into_iter().find(|r| r.barcode == barcode).unwrap_or_else(|| panic!("no product {barcode}")).id
+    }
+
+    #[test]
+    fn case_with_a_new_single_then_edit_then_unlink() {
+        let (win, ctx) = window();
+        win.invoke_add_product();
+        assert!(win.get_form_open());
+        win.set_form_barcode("CASE1".into());
+        win.set_form_name("COLA CASE 24".into());
+        win.set_form_cost("24.00".into());
+        // type bar: Case
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        assert_eq!(win.get_form_case_kind(), 0, "a new case starts as 'a new single'");
+        win.set_form_case_units("24".into());
+        win.set_form_sg_name("COLA 330ML".into());
+        win.invoke_form_generate_barcode(1);
+        let code = win.get_form_sg_barcode().to_string();
+        assert_eq!(code.len(), 13, "generate filled the single's barcode");
+        win.invoke_form_pack_changed();
+        assert!(win.get_form_sg_hint().contains("Each single: cost $1.00"), "{}", win.get_form_sg_hint());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        assert!(!win.get_form_open());
+        let case = id_of(&ctx, "CASE1");
+        let single = id_of(&ctx, &code);
+        let info = ctx.products.pack_info(case).unwrap();
+        assert_eq!(info.role, PackRole::CaseMaster);
+        assert_eq!(info.single.unwrap().id, single);
+
+        // editing the case: type locked, single's fields read-only, Unlink offered
+        win.invoke_edit_product(case as i32);
+        assert!(win.get_form_open() && win.get_form_type_locked() && win.get_form_can_unlink() && win.get_form_sg_locked());
+        assert_eq!(win.get_form_sg_name().to_string(), "COLA 330ML");
+        assert!(win.get_form_pack_info().contains("single cut from it"));
+        win.set_form_case_units("12".into());
+        win.invoke_form_case_changed();
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        let s = ctx.products.get(single).unwrap().unwrap();
+        assert_eq!(s.cost_cents, 200, "12 per case now: single cost 24.00 / 12");
+
+        // the single, opened on its own, follows the case
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_cost_locked() && win.get_form_type_locked());
+        assert!(win.get_form_pack_info().contains("A single cut from COLA CASE 24"));
+        win.invoke_form_cancel();
+
+        // unlink: ask, confirm, both stay
+        win.invoke_edit_product(case as i32);
+        win.invoke_form_unlink();
+        assert_eq!(win.get_confirm_title().to_string(), "Unlink?");
+        win.invoke_confirmed();
+        assert_eq!(ctx.products.pack_info(case).unwrap().role, PackRole::None);
+        assert_eq!(ctx.products.pack_info(single).unwrap().role, PackRole::None);
+    }
+
+    #[test]
+    fn a_regular_item_can_add_its_case() {
+        let (win, ctx) = window();
+        win.invoke_add_product();
+        win.set_form_barcode("S1".into());
+        win.set_form_name("COLA 330ML".into());
+        win.set_form_cost("1.00".into());
+        assert!(win.get_form_pk_available());
+        win.set_form_pk_on(true);
+        win.set_form_pk_units("24".into());
+        win.set_form_pk_name("COLA 330ML CASE".into());
+        win.invoke_form_generate_barcode(0);
+        win.invoke_form_pack_changed();
+        assert!(win.get_form_pk_hint().starts_with("The case: cost $24.00"), "{}", win.get_form_pk_hint());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        let single = id_of(&ctx, "S1");
+        let info = ctx.products.pack_info(single).unwrap();
+        assert_eq!(info.role, PackRole::SingleMaster);
+        assert_eq!(info.cases.len(), 1);
+        // editing it: type locked (it has a case), no second case offered
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_type_locked());
+        assert!(win.get_form_pack_info().contains("COLA 330ML CASE ×24"));
+    }
+
+    #[test]
+    fn a_missing_single_barcode_is_refused_and_nothing_is_saved() {
+        let (win, ctx) = window();
+        win.invoke_add_product();
+        win.set_form_barcode("CASE2".into());
+        win.set_form_name("X CASE".into());
+        win.set_form_cost("10".into());
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        win.set_form_case_units("6".into());
+        win.invoke_form_save();
+        assert!(win.get_form_error().contains("single's barcode and name"), "{}", win.get_form_error());
+        assert!(win.get_form_open());
+        assert_eq!(ctx.products.list(&pos_core::ProductQuery { search: String::new(), limit: 10, offset: 0 }).unwrap().rows.len(), 0);
+    }
+}

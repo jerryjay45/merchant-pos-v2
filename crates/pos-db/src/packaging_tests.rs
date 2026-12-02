@@ -615,3 +615,11 @@ fn interop_read_pair_from_python() {
     near(s.cost, 1.25);
     near(s.price, 1.80);
 }
+
+#[test]
+fn barcode_exists_ignores_case_and_spaces() {
+    let db = db();
+    add(&db, "ABC123", "ONE", 100, 150);
+    assert!(db.barcode_exists(" abc123 ").unwrap());
+    assert!(!db.barcode_exists("NOPE").unwrap());
+}
