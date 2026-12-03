@@ -1,0 +1,120 @@
+// Inventory > Stock Settings (manager). Three settings, saved together with one button.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, AmberButton } from "widgets.slint";
+
+export component StockSettingsPage inherits Rectangle {
+    in-out property <bool> tracking;
+    in-out property <bool> warning;
+    in-out property <string> threshold;
+    in property <string> status-text;
+    in property <bool> status-ok;
+
+    callback edited();
+    callback save();
+
+    background: Theme.warm-white;
+
+    changed tracking => { root.edited(); }
+    changed warning => { root.edited(); }
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 24px;
+
+        body := VerticalLayout {
+            y: 0px;
+            width: parent.width;
+            padding-left: max(20px, (parent.width - 760px) / 2);
+            padding-right: max(20px, (parent.width - 760px) / 2);
+            padding-top: 16px;
+            padding-bottom: 8px;
+            spacing: 14px;
+            alignment: start;
+
+            Rectangle {
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                height: card.preferred-height;
+
+                card := VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+
+                    Text { text: "Stock settings"; color: Theme.accent-dark; font-size: 12px; font-weight: 800; }
+                    Rectangle { height: 4px; }
+
+                    CheckRow {
+                        text: "Enable stock tracking";
+                        checked <=> root.tracking;
+                    }
+                    HorizontalLayout {
+                        padding-left: 28px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "When enabled, stock is decremented on every sale and incremented on voids/refunds.";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Rectangle { height: 8px; }
+
+                    CheckRow {
+                        text: "Show low stock warning when adding items to cart";
+                        checked <=> root.warning;
+                    }
+                    HorizontalLayout {
+                        padding-left: 28px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "When enabled, cashiers see a warning if a product's stock is at or below the threshold.";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 28px;
+                        spacing: 8px;
+                        height: 40px;
+                        alignment: start;
+                        opacity: root.warning ? 1.0 : 0.5;
+                        Text { text: "Threshold:"; color: Theme.label; font-size: 12px; vertical-alignment: center; }
+                        Field {
+                            width: 80px;
+                            ui-scale: 0.85;
+                            y: (parent.height - self.height) / 2;
+                            text <=> root.threshold;
+                            placeholder: "5";
+                            active: root.warning;
+                            edited(t) => { root.edited(); }
+                            accepted => { root.save(); }
+                        }
+                        Text { text: "units or fewer"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    }
+                }
+            }
+
+            if root.status-text != "" : Text {
+                text: root.status-text;
+                color: root.status-ok ? Theme.green : Theme.red;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            AmberButton {
+                height: 38px;
+                text: "💾  Save Stock Settings";
+                clicked => { root.save(); }
+            }
+        }
+    }
+}

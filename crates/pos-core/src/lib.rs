@@ -15,6 +15,7 @@ pub mod quick_keys;
 pub mod repo;
 pub mod setup;
 pub mod stock;
+pub mod stock_settings;
 pub mod user;
 
 pub use auth::{check_session_gate, new_password_hash, verify_password, AuthError, AuthService};
@@ -43,6 +44,7 @@ pub use catalog::{
     clean_group_name, markup_text, parse_level, parse_markup_percent, CatalogRepository, GroupDeletePreview, ItemGroupRow, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange,
     MarkupGroupRow, MarkupOutcome,
 };
+pub use stock_settings::{parse_threshold, StockSettings, DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD};
 pub use stock::{
     parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
