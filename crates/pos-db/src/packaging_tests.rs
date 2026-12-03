@@ -668,3 +668,50 @@ fn the_first_product_in_an_empty_group_gives_it_its_cost_through_save() {
         assert_eq!((c, pr), (2.5, 3.5), "{table}: an existing product moved in sets the empty group's cost");
     }
 }
+
+/// A case's parent picker leaves cases (and the case itself) out in the query, so a long run of cases
+/// can never push every valid product beyond the limit.
+#[test]
+fn the_parent_picker_filters_in_the_query_and_keeps_variant_members() {
+    use pos_core::GroupKind;
+    let db = db();
+    // 5 cases whose names sort before the real product
+    for i in 0..5 {
+        let mut c = w(&format!("C{i}"), &format!("AAA CASE {i}"), 100, 200);
+        c.case = Some(pos_core::CaseSetting::new(None, 6, pos_core::PriceMode::Markup));
+        db.add(&c, 0.10).unwrap();
+    }
+    let real = add(&db, "R1", "AAA REAL SINGLE", 100, 200);
+    let got = db.case_parent_candidates("AAA", None, 3).unwrap();
+    assert_eq!(got.iter().map(|r| r.id).collect::<Vec<_>>(), [real], "limit 3, yet the one valid match is found");
+    assert!(db.case_parent_candidates("AAA", Some(real), 3).unwrap().is_empty(), "the case itself is never offered");
+    assert_eq!(db.case_parent_candidates("", None, 50).unwrap().len(), 1);
+    // a variant-group member is allowed, and says which group it is in
+    let g = db.create_price_group(GroupKind::Variant, "DOVE").unwrap();
+    let mut m = w("V1", "DOVE ROSE", 400, 600);
+    m.variant_group_id = Some(g.id);
+    db.add(&m, 0.10).unwrap();
+    let got = db.case_parent_candidates("dove", None, 10).unwrap();
+    assert_eq!(got.len(), 1);
+    assert!(matches!(&got[0].membership, pos_core::Membership::Variant(n) if n == "DOVE"));
+}
+
+/// Editing a group member compares with the GROUP's numbers, not its stale own columns: an edit that
+/// happens to equal the stale value must still reach the group.
+#[test]
+fn an_edit_that_matches_a_members_stale_own_cost_still_updates_the_group() {
+    use pos_core::GroupKind;
+    let db = db();
+    let g = db.create_price_group(GroupKind::Alias, "FANTA").unwrap();
+    let mut m = w("F1", "FANTA 500", 500, 700);
+    m.alias_group_id = Some(g.id);
+    let id = db.add(&m, 0.10).unwrap(); // the group now costs 5.00 / 7.00
+    // the member's own columns go stale (the group is the authority)
+    db.with_conn(|c| c.execute("UPDATE products SET cost = 1.0, selling_price = 2.0 WHERE id = ?1", [id]).unwrap());
+    let mut edit = m.clone();
+    edit.cost_cents = 100; // the same as the stale own value, different from the group's 5.00
+    edit.price_cents = 200;
+    let out = db.update(id, &edit, 0.10).unwrap();
+    assert_eq!(out.group_sync.map(|s| (s.cost_cents, s.price_cents)), Some((100, 200)), "the edit reached the group");
+    assert_eq!(db.get(id).unwrap().unwrap().cost_cents, 100);
+}

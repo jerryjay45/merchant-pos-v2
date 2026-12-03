@@ -5,6 +5,7 @@ import { ProductForm } from "product_form.slint";
 import { GroupChooser } from "group_chooser.slint";
 import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
 import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
+import { GroupForm, GroupFormRow } from "group_form.slint";
 import { StockSettingsPage } from "stock_settings_page.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
@@ -398,6 +399,35 @@ export component SupervisorWindow inherits Window {
     in property <bool> ss-status-ok;
     callback ss-edited();
     callback ss-save();
+    in property <bool> gf-open;
+    in property <string> gf-title;
+    in property <string> gf-hint;
+    in-out property <string> gf-name;
+    in-out property <string> gf-cost;
+    in property <[string]> gf-markup-options;
+    in-out property <int> gf-markup-index;
+    in property <string> gf-price;
+    in property <string> gf-price-hint;
+    in property <[string]> gf-discount-options;
+    in-out property <int> gf-d1-index;
+    in-out property <string> gf-d1-qty;
+    in-out property <string> gf-d1-pct;
+    in-out property <int> gf-d2-index;
+    in-out property <string> gf-d2-qty;
+    in-out property <string> gf-d2-pct;
+    in-out property <string> gf-search;
+    in property <[GroupFormRow]> gf-rows;
+    in property <string> gf-count;
+    in property <string> gf-error;
+    callback gf-changed();
+    callback gf-search-changed();
+    callback gf-toggle(int, bool);
+    callback gf-save();
+    callback gf-cancel();
+    callback ig-new();
+    callback ig-search-edited();
+    callback ig-refresh();
+    callback ig-edit(int);
     in property <[ItemGroupRowData]> ig-rows;
     in-out property <int> ig-kind-index;
     in-out property <string> ig-search;
@@ -714,6 +744,10 @@ export component SupervisorWindow inherits Window {
                 prev => { root.ig-prev(); }
                 next => { root.ig-next(); }
                 delete-group(i) => { root.ig-delete(i); }
+                new-group => { root.ig-new(); }
+                search-edited => { root.ig-search-edited(); }
+                refresh => { root.ig-refresh(); }
+                edit-group(i) => { root.ig-edit(i); }
             }
             if root.current-page == "stocksettings" && root.page-built : StockSettingsPage {
                 width: parent.width;
@@ -753,6 +787,35 @@ export component SupervisorWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.gf-open : GroupForm {
+        width: parent.width;
+        height: parent.height;
+        title: root.gf-title;
+        hint: root.gf-hint;
+        name <=> root.gf-name;
+        cost <=> root.gf-cost;
+        markup-options: root.gf-markup-options;
+        markup-index <=> root.gf-markup-index;
+        price: root.gf-price;
+        price-hint: root.gf-price-hint;
+        discount-options: root.gf-discount-options;
+        d1-index <=> root.gf-d1-index;
+        d1-qty <=> root.gf-d1-qty;
+        d1-pct <=> root.gf-d1-pct;
+        d2-index <=> root.gf-d2-index;
+        d2-qty <=> root.gf-d2-qty;
+        d2-pct <=> root.gf-d2-pct;
+        search <=> root.gf-search;
+        rows: root.gf-rows;
+        count: root.gf-count;
+        error-text: root.gf-error;
+        changed => { root.gf-changed(); }
+        search-changed => { root.gf-search-changed(); }
+        toggle(i, on) => { root.gf-toggle(i, on); }
+        save => { root.gf-save(); }
+        cancel => { root.gf-cancel(); }
     }
 
     if root.form-open : ProductForm {

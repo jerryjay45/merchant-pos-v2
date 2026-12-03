@@ -340,6 +340,8 @@ export component SearchBar inherits HorizontalLayout {
     in property <string> placeholder;
     callback submitted();
     callback cleared();
+    /// Fires on every keystroke (pages that search after a pause in typing listen to it).
+    callback edited(string);
     height: 44px;
     padding-top: 4px;
     spacing: 6px;
@@ -348,6 +350,7 @@ export component SearchBar inherits HorizontalLayout {
         text <=> root.text;
         placeholder: root.placeholder;
         accepted => { root.submitted(); }
+        edited(t) => { root.edited(t); }
     }
     OutlineButton { width: 76px; height: 34px; text: "Search"; clicked => { root.submitted(); } }
     OutlineButton { width: 64px; height: 34px; text: "Clear"; clicked => { root.cleared(); } }

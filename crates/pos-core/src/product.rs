@@ -101,6 +101,11 @@ pub trait ProductRepository: Send + Sync {
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError>;
     /// How a product sits in a case/single pair.
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError>;
+    /// Products a case can be made of, matching `search` by name or barcode. A case can't be made
+    /// of another case or of itself, and that is decided IN the query, so `limit` results are all
+    /// usable (filtering afterwards let a run of cases hide every valid match behind it). Members of
+    /// a variant group are allowed: the case then takes the group's cost and stock.
+    fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError>;
     /// Is this barcode already used by a product? (For the Generate button.)
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError>;
     /// Returns false when the product doesn't exist.
@@ -143,6 +148,9 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
         (**self).barcode_exists(barcode)
+    }
+    fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError> {
+        (**self).case_parent_candidates(search, exclude_id, limit)
     }
     fn delete(&self, id: i64) -> Result<bool, StorageError> {
         (**self).delete(id)

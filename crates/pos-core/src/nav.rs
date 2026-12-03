@@ -36,7 +36,7 @@ const INVENTORY: &[Page] = &[
     page("stock", "Stock", Role::Supervisor),
     page("pricetags", "Price Tags", Role::Supervisor),
     page("quickkeys", "Quick Keys", Role::Supervisor),
-    page("itemgroups", "Alias & Variant Groups", Role::Supervisor),
+    page("itemgroups", "Item Groups", Role::Supervisor),
     page("groups", "Groups & Discounts", Role::Manager),
     page("stocksettings", "Stock Settings", Role::Manager),
 ];

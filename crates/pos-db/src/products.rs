@@ -39,6 +39,29 @@ const COUNT_SELECT: &str = "
     LEFT JOIN variant_groups vg ON vg.id = p.variant_group_id
     WHERE 1=1";
 
+/// One row of `LIST_SELECT` as a `ProductRow`.
+fn product_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
+    let alias: Option<String> = r.get(9)?;
+    let variant: Option<String> = r.get(10)?;
+    let membership = match (variant, alias, r.get::<_, i64>(8)? != 0) {
+        (Some(v), _, _) => Membership::Variant(v),
+        (None, Some(a), _) => Membership::Alias(a),
+        (None, None, true) => Membership::Case,
+        _ => Membership::Standalone,
+    };
+    Ok(ProductRow {
+        id: r.get(0)?,
+        barcode: r.get(1)?,
+        name: r.get(2)?,
+        group_name: r.get(3)?,
+        cost_cents: to_cents(r.get::<_, f64>(4)?),
+        price_cents: to_cents(r.get::<_, f64>(5)?),
+        stock: r.get(6)?,
+        gct: r.get::<_, i64>(7)? != 0,
+        membership,
+    })
+}
+
 pub struct ProductsDb {
     pub(crate) conn: Mutex<Connection>,
 }
@@ -183,27 +206,7 @@ impl ProductRepository for ProductsDb {
         let sql = format!("{LIST_SELECT}{frag} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?");
         let mut stmt = conn.prepare(&sql).map_err(storage)?;
         let rows = stmt
-            .query_map(params_from_iter(params.iter()), |r| {
-                let alias: Option<String> = r.get(9)?;
-                let variant: Option<String> = r.get(10)?;
-                let membership = match (variant, alias, r.get::<_, i64>(8)? != 0) {
-                    (Some(v), _, _) => Membership::Variant(v),
-                    (None, Some(a), _) => Membership::Alias(a),
-                    (None, None, true) => Membership::Case,
-                    _ => Membership::Standalone,
-                };
-                Ok(ProductRow {
-                    id: r.get(0)?,
-                    barcode: r.get(1)?,
-                    name: r.get(2)?,
-                    group_name: r.get(3)?,
-                    cost_cents: to_cents(r.get::<_, f64>(4)?),
-                    price_cents: to_cents(r.get::<_, f64>(5)?),
-                    stock: r.get(6)?,
-                    gct: r.get::<_, i64>(7)? != 0,
-                    membership,
-                })
-            })
+            .query_map(params_from_iter(params.iter()), product_row)
             .map_err(storage)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
@@ -306,6 +309,18 @@ impl ProductRepository for ProductsDb {
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError> {
         let conn = self.conn.lock().map_err(storage)?;
         crate::packaging::preview_join_group(&conn, single_id, group, join, case_profit_pct)
+    }
+
+    fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let search = search.trim();
+        let (frag, mut params) = if search.is_empty() { (String::new(), Vec::new()) } else { search_clause(&conn, search) };
+        params.push(Value::Integer(exclude_id.unwrap_or(-1)));
+        params.push(Value::Integer(i64::from(limit)));
+        let sql = format!("{LIST_SELECT}{frag} AND p.is_case = 0 AND p.id != ? ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?");
+        let mut stmt = conn.prepare(&sql).map_err(storage)?;
+        let rows = stmt.query_map(params_from_iter(params.iter()), product_row).map_err(storage)?.collect::<Result<Vec<_>, _>>().map_err(storage)?;
+        Ok(rows)
     }
 
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
@@ -629,7 +644,7 @@ pub(crate) fn reprice_all(conn: &Connection, cases: Vec<CaseRow>, unit: Unit, pc
 }
 
 /// Cases of the group's members follow the group's numbers (cascade_alias_group_to_cases).
-fn cascade_alias_group(conn: &Connection, gid: i64, pct: f64) -> Result<Vec<String>, StorageError> {
+pub(crate) fn cascade_alias_group(conn: &Connection, gid: i64, pct: f64) -> Result<Vec<String>, StorageError> {
     let unit = group_unit(conn, GroupKind::Alias, gid)?;
     let members: Vec<i64> = {
         let mut stmt = conn.prepare("SELECT id FROM products WHERE alias_group_id = ?1").map_err(storage)?;
@@ -644,7 +659,7 @@ fn cascade_alias_group(conn: &Connection, gid: i64, pct: f64) -> Result<Vec<Stri
 }
 
 /// Cases linked to the variant group itself follow its numbers (cascade_variant_group_to_cases).
-fn cascade_variant_group(conn: &Connection, gid: i64, pct: f64) -> Result<Vec<String>, StorageError> {
+pub(crate) fn cascade_variant_group(conn: &Connection, gid: i64, pct: f64) -> Result<Vec<String>, StorageError> {
     let unit = group_unit(conn, GroupKind::Variant, gid)?;
     let mut names = Vec::new();
     reprice_all(conn, cases_where(conn, "case_variant_group_id = ?1", gid)?, unit, pct, &mut names)?;

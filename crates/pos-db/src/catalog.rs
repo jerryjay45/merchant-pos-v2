@@ -4,6 +4,7 @@
 use pos_core::{
     case_pricing::Unit,
     catalog::{clean_group_name, CatalogRepository, GroupDeletePreview, ItemGroupRow, LevelInput, LevelRow, ListPage, ListQuery, MarkupChange, MarkupGroupRow, MarkupOutcome},
+    item_group_form::{ChangeNotes, GroupDetail, GroupSave, GroupSaved, Groupable},
     discount::DiscountLevel,
     money::to_cents,
     price_from_markup,
@@ -99,6 +100,26 @@ impl CatalogRepository for ProductsDb {
     fn item_groups(&self, kind: GroupKind, q: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         crate::item_groups::item_groups(&conn, kind, q)
+    }
+
+    fn item_group_detail(&self, kind: GroupKind, id: i64) -> Result<Option<GroupDetail>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::detail(&conn, kind, id)
+    }
+
+    fn groupable_products(&self, kind: GroupKind, group_id: Option<i64>, search: &str, limit: u32) -> Result<Vec<Groupable>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::groupable(&conn, kind, group_id, search, limit)
+    }
+
+    fn item_group_notes(&self, kind: GroupKind, group_id: Option<i64>, add: &[i64], moves: &[i64], remove: &[i64]) -> Result<ChangeNotes, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::notes(&conn, kind, group_id, add, moves, remove)
+    }
+
+    fn save_item_group(&self, kind: GroupKind, save: &GroupSave, case_profit_pct: f64) -> Result<GroupSaved, ProductError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        crate::item_groups::save(&mut conn, kind, save, case_profit_pct)
     }
 
     fn preview_delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
