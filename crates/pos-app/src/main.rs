@@ -817,12 +817,46 @@ mod ui_tests {
         assert!(!win.get_gf_open());
         assert_eq!(ctx.products.item_group_detail(GroupKind::Alias, g.id).unwrap().unwrap().name, "FANTA");
     }
+    fn the_stock_tab_shows_and_adjusts_decimal_stock() {
+        use pos_core::{ProductRepository, StockRepository};
+        use slint::Model;
+        let (win, ctx) = groups_window();
+        let half = ctx.products.add(&pw("H", "RICE BULK", 100, 150), 0.10).unwrap();
+        let tenths = ctx.products.add(&pw("T", "NUTS BULK", 100, 150), 0.10).unwrap();
+        // what a till selling by weight leaves behind: 3.5 on one, 0.1 + 0.2 on the other
+        ctx.products.adjust_product(half, 3.5, "Restock", None).unwrap();
+        ctx.products.adjust_product(tenths, 0.1, "Restock", None).unwrap();
+        ctx.products.adjust_product(tenths, 0.2, "Restock", None).unwrap();
+        win.invoke_page_selected("stock".into());
+        pump();
+        let rows = win.get_st_rows();
+        let row_of = |name: &str| (0..rows.row_count()).find(|i| rows.row_data(*i).unwrap().name == name).unwrap();
+        assert_eq!(rows.row_data(row_of("RICE BULK")).unwrap().stock.to_string(), "3.5 \u{26a0}", "low, and a half is shown as 3.5");
+        assert_eq!(rows.row_data(row_of("NUTS BULK")).unwrap().stock.to_string(), "0.3 \u{26a0}", "no float noise");
+        assert_eq!(rows.row_data(row_of("RICE BULK")).unwrap().level, 1);
+
+        // the adjust dialog starts from the real number and adds whole units to it
+        win.invoke_st_adjust(row_of("RICE BULK") as i32);
+        assert!(win.get_adj_open());
+        assert_eq!(win.get_adj_current().to_string(), "3.5");
+        win.set_adj_qty("2".into());
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_feedback().to_string(), "Added 2. Stock is now 5.5.");
+        assert_eq!(win.get_adj_current().to_string(), "5.5");
+        assert_eq!(ctx.products.stock_of(half).unwrap().unwrap().stock, 5.5);
+        win.set_adj_qty("6".into());
+        win.invoke_adj_remove();
+        assert_eq!(win.get_adj_feedback().to_string(), "Removed 6. Stock is now -0.5 (oversold by 0.5).");
+        win.invoke_adj_close();
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
+            ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
             ("a_missing_single_barcode_is_refused_and_nothing_is_saved", a_missing_single_barcode_is_refused_and_nothing_is_saved),
             ("the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost", the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost),
             ("the_groups_page_lists_deletes_and_explains_a_refusal", the_groups_page_lists_deletes_and_explains_a_refusal),

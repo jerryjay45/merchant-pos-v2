@@ -8,6 +8,7 @@ pub mod discount;
 pub mod money;
 pub mod nav;
 pub mod product;
+pub mod quantity;
 pub mod item_group_form;
 pub mod pack_form;
 pub mod packaging;
@@ -41,6 +42,7 @@ pub use item_group_form::{
     form_hint, kind_word, markup_price, move_question, parse_group_cost, price_working, save_confirm_text, saved_summary, ChangeNotes, GroupDetail,
     GroupMember, GroupSave, GroupSaved, GroupSlot, Groupable,
 };
+pub use quantity::{cases_and_loose, clean_qty, fmt_qty, parse_decimal_qty, QTY_DECIMALS};
 pub use pack_form::{case_preview, ean13_check_digit, format_cost, free_in_store_barcode, in_store_barcode, join_question, single_preview};
 pub use packaging::{
     clean_code, JoinGroup, JoinPreview, NewCase, NewGroupCase, NewSingle, PackInfo, PackProduct, PackRole, Packaging, PackagingOutcome,

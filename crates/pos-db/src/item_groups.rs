@@ -6,6 +6,7 @@ use pos_core::{
     catalog::{GroupDeletePreview, ItemGroupRow, ListPage, ListQuery},
     item_group_form::{ChangeNotes, GroupDetail, GroupMember, GroupSave, GroupSaved, GroupSlot, Groupable},
     money::to_cents,
+    quantity::clean_qty,
     product_edit::{GroupKind, ProductError},
     repo::StorageError,
 };
@@ -59,7 +60,7 @@ pub(crate) fn item_groups(conn: &Connection, kind: GroupKind, q: &ListQuery) -> 
                 name: r.get(1)?,
                 cost_cents: to_cents(r.get::<_, f64>(2)?),
                 price_cents: to_cents(r.get::<_, f64>(3)?),
-                stock: (kind == GroupKind::Variant).then(|| r.get::<_, i64>(4)).transpose()?,
+                stock: (kind == GroupKind::Variant).then(|| r.get::<_, f64>(4)).transpose()?,
                 members: r.get::<_, i64>(5)? as u32,
             })
         })
@@ -74,7 +75,7 @@ struct GroupData {
     name: String,
     cost: f64,
     price: f64,
-    stock: i64,
+    stock: f64,
     level: [Option<i64>; 2],
     qty: [Option<i64>; 2],
     pct: [Option<f64>; 2],
@@ -102,7 +103,7 @@ fn load(conn: &Connection, kind: GroupKind, id: i64) -> Result<Option<GroupData>
                 name: r.get(0)?,
                 cost: r.get(1)?,
                 price: r.get(2)?,
-                stock: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                stock: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
                 level: [r.get(4)?, r.get(5)?],
                 qty: [r.get(6)?, r.get(8)?],
                 pct: [r.get(7)?, r.get(9)?],
@@ -233,7 +234,7 @@ pub(crate) fn detail(conn: &Connection, kind: GroupKind, id: i64) -> Result<Opti
         .map_err(storage)?;
     let members = stmt
         .query_map([id], |r| {
-            Ok(GroupMember { id: r.get(0)?, barcode: r.get(1)?, name: r.get(2)?, stock: r.get::<_, Option<i64>>(3)?.unwrap_or(0), markup_group_id: r.get(4)? })
+            Ok(GroupMember { id: r.get(0)?, barcode: r.get(1)?, name: r.get(2)?, stock: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0), markup_group_id: r.get(4)? })
         })
         .map_err(storage)?
         .collect::<Result<Vec<_>, _>>()
@@ -280,7 +281,7 @@ pub(crate) fn groupable(conn: &Connection, kind: GroupKind, group_id: Option<i64
                 id: r.get(0)?,
                 barcode: r.get(1)?,
                 name: r.get(2)?,
-                stock: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                stock: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
                 markup_group_id: r.get(4)?,
                 in_group: r.get::<_, i64>(5)? != 0,
                 other,
@@ -304,7 +305,7 @@ pub(crate) fn notes(conn: &Connection, kind: GroupKind, group_id: Option<i64>, a
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
-                        r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                        r.get::<_, Option<f64>>(1)?.unwrap_or(0.0),
                         r.get::<_, Option<i64>>(2)?,
                         r.get::<_, Option<i64>>(3)?,
                         r.get::<_, Option<String>>(4)?,
@@ -323,7 +324,7 @@ pub(crate) fn notes(conn: &Connection, kind: GroupKind, group_id: Option<i64>, a
             out.moved.push((name, an.or(vn).unwrap_or_default()));
         }
         if kind == GroupKind::Variant {
-            out.stock_in += stock;
+            out.stock_in = clean_qty(out.stock_in + stock);
         }
     }
     for _ in remove {
@@ -447,7 +448,7 @@ pub(crate) fn save(conn: &mut Connection, kind: GroupKind, s: &GroupSave, case_p
             .query_row(
                 "SELECT name, is_case, alias_group_id, variant_group_id, stock FROM products WHERE id = ?1",
                 [pid],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<i64>>(4)?.unwrap_or(0))),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<f64>>(4)?.unwrap_or(0.0))),
             )
             .optional()
             .map_err(storage)?;
@@ -480,8 +481,8 @@ pub(crate) fn save(conn: &mut Connection, kind: GroupKind, s: &GroupSave, case_p
         }
         let other = if kind == GroupKind::Alias { "variant_group_id" } else { "alias_group_id" };
         tx.execute(&format!("UPDATE products SET {col} = ?1, {other} = NULL, updated_at = datetime('now', 'localtime') WHERE id = ?2"), params![group_id, pid]).map_err(storage)?;
-        if kind == GroupKind::Variant && own_stock != 0 {
-            tx.execute("UPDATE variant_groups SET stock = stock + ?1 WHERE id = ?2", params![own_stock, group_id]).map_err(storage)?;
+        if kind == GroupKind::Variant && own_stock != 0.0 {
+            tx.execute("UPDATE variant_groups SET stock = ROUND(stock + ?1, 3) WHERE id = ?2", params![own_stock, group_id]).map_err(storage)?;
             tx.execute("UPDATE products SET stock = 0 WHERE id = ?1", [pid]).map_err(storage)?;
             tx.execute(
                 "INSERT INTO stock_adjustments (product_id, qty_change, reason, adjusted_by) VALUES (?1, ?2, 'Joined a variant group', ?3)",
@@ -493,7 +494,7 @@ pub(crate) fn save(conn: &mut Connection, kind: GroupKind, s: &GroupSave, case_p
                 params![group_id, own_stock, format!("{name} joined the group"), s.adjusted_by],
             )
             .map_err(storage)?;
-            out.stock_moved_in += own_stock;
+            out.stock_moved_in = clean_qty(out.stock_moved_in + own_stock);
         }
         out.added += 1;
     }
@@ -578,7 +579,7 @@ mod tests {
         let names: Vec<_> = all.rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["SOAP", "SODA"]);
         let row = &all.rows[1];
-        assert_eq!((row.members, row.cost_cents, row.price_cents, row.stock), (2, 300, 450, Some(12)));
+        assert_eq!((row.members, row.cost_cents, row.price_cents, row.stock), (2, 300, 450, Some(12.0)));
         assert_eq!(db.item_groups(GroupKind::Variant, &q("so_")).unwrap().total, 0, "an underscore is not a wildcard");
         assert_eq!(db.item_groups(GroupKind::Variant, &q("soda")).unwrap().rows.len(), 1);
         // alias groups have no stock
@@ -618,7 +619,7 @@ mod tests {
             c.execute("UPDATE products SET stock = 7, discount1_starts = '2026-01-01', discount1_ends = '2026-02-01' WHERE id = ?1", [m]).unwrap();
         });
         let p = db.preview_delete_item_group(GroupKind::Variant, g.id).unwrap();
-        assert!(p.has_discounts && p.stock == 40);
+        assert!(p.has_discounts && p.stock == 40.0);
         let text = p.question();
         assert!(text.contains("keep its cost and price and discounts") && text.contains("Its shared stock of 40 will be lost"), "{text}");
         db.delete_item_group(GroupKind::Variant, g.id).unwrap();
@@ -855,17 +856,17 @@ mod tests {
         let db = ProductsDb::open_in_memory().unwrap();
         let (a, b) = (prod(&db, "A", 100, 200, 7), prod(&db, "B", 100, 200, 5));
         let notes = db.item_group_notes(GroupKind::Variant, None, &[a, b], &[], &[]).unwrap();
-        assert_eq!(notes.stock_in, 12);
+        assert_eq!(notes.stock_in, 12.0);
         let r = db.save_item_group(GroupKind::Variant, &GroupSave { add: vec![a, b], ..gs(None, "VS", 1.0, 200) }, PCT).unwrap();
-        assert_eq!(r.stock_moved_in, 12);
+        assert_eq!(r.stock_moved_in, 12.0);
         let g = db.item_groups(GroupKind::Variant, &q("VS")).unwrap().rows.remove(0);
-        assert_eq!(g.stock, Some(12));
+        assert_eq!(g.stock, Some(12.0));
         let logged: i64 = db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM stock_adjustments WHERE variant_group_id = ?1", [r.id], |r| r.get(0)).unwrap());
         assert_eq!(logged, 2);
         // taking a member out leaves the group's stock alone and the product at zero
         db.save_item_group(GroupKind::Variant, &GroupSave { remove: vec![a], ..gs(Some(r.id), "VS", 1.0, 200) }, PCT).unwrap();
-        assert_eq!(db.item_groups(GroupKind::Variant, &q("VS")).unwrap().rows[0].stock, Some(12));
-        assert_eq!(db.stock_of(a).unwrap().unwrap().stock, 0);
+        assert_eq!(db.item_groups(GroupKind::Variant, &q("VS")).unwrap().rows[0].stock, Some(12.0));
+        assert_eq!(db.stock_of(a).unwrap().unwrap().stock, 0.0);
     }
 
     #[test]
@@ -876,7 +877,7 @@ mod tests {
         let x = prod(&db, "X", 100, 200, 0);
         db.save_item_group(GroupKind::Alias, &GroupSave { add: vec![x], ..gs(None, "OG", 1.0, 200) }, PCT).unwrap();
         let notes = db.item_group_notes(GroupKind::Variant, Some(vg), &[a, x], &[x], &[b]).unwrap();
-        assert_eq!((notes.stock_in, notes.removed_lose_stock, notes.removed), (3, 1, 1));
+        assert_eq!((notes.stock_in, notes.removed_lose_stock, notes.removed), (3.0, 1, 1));
         assert_eq!(notes.moved, [("P X".to_string(), "OG".to_string())]);
     }
 

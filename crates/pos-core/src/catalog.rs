@@ -138,7 +138,7 @@ pub struct ItemGroupRow {
     pub cost_cents: i64,
     pub price_cents: i64,
     /// Variant groups share one stock; alias groups have none.
-    pub stock: Option<i64>,
+    pub stock: Option<f64>,
 }
 
 /// What deleting a group does, shown before it happens (and returned after it).
@@ -152,7 +152,7 @@ pub struct GroupDeletePreview {
     pub cost_cents: i64,
     pub price_cents: i64,
     /// A variant group's shared stock. It cannot be split between the members.
-    pub stock: i64,
+    pub stock: f64,
     /// The group has discounts of its own that the members take over.
     pub has_discounts: bool,
 }
@@ -176,10 +176,10 @@ impl GroupDeletePreview {
                 if n == 1 { "" } else { "s" },
             ));
         }
-        if self.kind == GroupKind::Variant && self.stock != 0 {
+        if self.kind == GroupKind::Variant && self.stock != 0.0 {
             lines.push(format!(
                 "Its shared stock of {} will be lost: the products go back to their own stock, which starts at 0, so count and enter it again afterwards.",
-                self.stock
+                crate::quantity::fmt_qty(self.stock)
             ));
         }
         lines.join("\n\n")

@@ -73,7 +73,7 @@ fn edit(db: &ProductsDb, id: i64, f: impl FnOnce(&mut ProductWrite)) -> Result<p
 struct Row {
     cost: f64,
     price: f64,
-    stock: i64,
+    stock: f64,
     is_case: i64,
     qty: Option<i64>,
     master: Option<String>,
@@ -341,7 +341,7 @@ fn turning_an_existing_product_into_a_case_moves_its_stock_to_the_single() {
     db.with_conn(|c| c.execute("UPDATE products SET stock = 5 WHERE id = ?1", [existing]).unwrap());
     let out = db.save(Some(existing), &w("COLA", "COLA", 2400, 3000), Some(&Packaging::AddSingle(single_spec("SINGLE"))), PCT).unwrap();
     let single = out.created_id.unwrap();
-    assert_eq!((out.moved_stock, row(&db, single).stock, row(&db, existing).stock), (120, 120, 0));
+    assert_eq!((out.moved_stock, row(&db, single).stock, row(&db, existing).stock), (120.0, 120.0, 0.0));
     let reasons: Vec<String> = db.with_conn(|c| {
         let mut s = c.prepare("SELECT reason FROM stock_adjustments WHERE product_id IN (?1, ?2) ORDER BY id").unwrap();
         s.query_map([existing, single], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect()
@@ -476,7 +476,7 @@ fn the_group_takes_over_a_single_that_followed_a_case() {
     db.with_conn(|c| c.execute("UPDATE products SET stock = 120 WHERE id = ?1", [single]).unwrap());
     let join = JoinGroup { mode: PriceMode::Markup, price_cents: 0 };
     let pre = db.preview_join_group(single, (GroupKind::Variant, 1), &join, PCT).unwrap();
-    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24, 120, 40, 160));
+    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24, 120.0, 40.0, 160.0));
     assert_eq!((pre.old_cost_cents, pre.old_price_cents, pre.new_cost_cents, pre.new_price_cents), (2400, 3000, 288000, 316800));
     // previewing changed nothing
     assert_eq!(row(&db, case).master.as_deref(), Some("case"));
@@ -484,11 +484,11 @@ fn the_group_takes_over_a_single_that_followed_a_case() {
     let mut p = write_of(&db.get(single).unwrap().unwrap());
     p.variant_group_id = Some(1);
     let out = db.save(Some(single), &p, Some(&Packaging::JoinGroup(join)), PCT).unwrap();
-    assert_eq!(out.moved_stock, 120);
+    assert_eq!(out.moved_stock, 120.0);
     let c = row(&db, case);
     assert_eq!((c.master.clone(), c.single_mode.clone(), c.case_mode.clone()), (None, None, None));
     money(&c, 2880.00, 3168.00);
-    assert_eq!((row(&db, single).stock, db.with_conn(|c| c.query_row("SELECT stock FROM variant_groups WHERE id = 1", [], |r| r.get::<_, i64>(0)).unwrap())), (0, 160));
+    assert_eq!((row(&db, single).stock, db.with_conn(|c| c.query_row("SELECT stock FROM variant_groups WHERE id = 1", [], |r| r.get::<_, f64>(0)).unwrap())), (0.0, 160.0));
     assert_eq!(db.pack_info(case).unwrap().role, PackRole::CaseOfSingle);
 }
 
@@ -499,7 +499,7 @@ fn an_alias_group_takes_over_without_moving_stock_and_a_priceless_group_is_refus
     db.with_conn(|c| c.execute("UPDATE products SET stock = 7 WHERE id = ?1", [single]).unwrap());
     let join = JoinGroup { mode: PriceMode::PackDiscount { percent: 10.0 }, price_cents: 0 };
     let pre = db.preview_join_group(single, (GroupKind::Alias, 1), &join, PCT).unwrap();
-    assert_eq!((pre.moved_stock, pre.new_cost_cents, pre.new_price_cents), (0, 72000, 97200), "24 x 30.00 cost, 24 x 45.00 less 10 %");
+    assert_eq!((pre.moved_stock, pre.new_cost_cents, pre.new_price_cents), (0.0, 72000, 97200), "24 x 30.00 cost, 24 x 45.00 less 10 %");
     let e = db.preview_join_group(single, (GroupKind::Variant, 2), &join, PCT).unwrap_err();
     assert!(invalid(e).contains("has no cost yet"));
     let plain = add(&db, "P1", "PLAIN", 100, 150);

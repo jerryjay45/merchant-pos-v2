@@ -26,7 +26,7 @@ pub enum Membership {
 
 /// One line of the product list. Money is in cents, already resolved:
 /// variant group, then alias group, then the product's own value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProductRow {
     pub id: i64,
     pub barcode: String,
@@ -34,7 +34,7 @@ pub struct ProductRow {
     pub group_name: Option<String>,
     pub cost_cents: i64,
     pub price_cents: i64,
-    pub stock: i64,
+    pub stock: f64,
     pub gct: bool,
     pub membership: Membership,
 }
@@ -62,7 +62,7 @@ pub struct ProductQuery {
     pub offset: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProductPage {
     pub rows: Vec<ProductRow>,
     /// All products matching the search, not just this page.
@@ -299,7 +299,7 @@ mod tests {
     fn tags_match_the_python_list() {
         let mut r = ProductRow {
             id: 1, barcode: "1".into(), name: "X".into(), group_name: None, cost_cents: 0,
-            price_cents: 0, stock: 0, gct: true, membership: Membership::Standalone,
+            price_cents: 0, stock: 0.0, gct: true, membership: Membership::Standalone,
         };
         assert_eq!(r.tags(), ["GCT"]);
         r.membership = Membership::Case;

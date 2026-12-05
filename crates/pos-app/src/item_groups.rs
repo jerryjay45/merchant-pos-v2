@@ -180,7 +180,7 @@ fn show(win: &SupervisorWindow, s: &State, symbol: &str) {
             members: g.members.to_string().into(),
             cost: format_money(g.cost_cents, symbol).into(),
             price: format_money(g.price_cents, symbol).into(),
-            stock: g.stock.map_or("—".to_string(), |n| n.to_string()).into(),
+            stock: g.stock.map_or("—".to_string(), pos_core::fmt_qty).into(),
         })
         .collect();
     let searching = !s.search.trim().is_empty();
@@ -467,7 +467,7 @@ impl Env {
             .map(|r| GroupFormRow {
                 ticked: f.ticked.contains(&r.id),
                 text: format!("{}   ·   {}", r.name, r.barcode).into(),
-                stock: r.stock.to_string().into(),
+                stock: pos_core::fmt_qty(r.stock).into(),
                 now_in: r.other.as_ref().map(|(k, _, name)| format!("{} group {name}", kind_word(*k))).unwrap_or_default().into(),
             })
             .collect();

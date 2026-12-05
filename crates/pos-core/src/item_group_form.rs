@@ -2,7 +2,7 @@
 //! database to do, and the sentences the form says about it. Mirrors the Python
 //! `ui/supervisor/group_form_dialog.py` and `save_item_group` rules. No UI and no database driver.
 
-use crate::{money::format_money, product_edit::GroupKind};
+use crate::{money::format_money, product_edit::GroupKind, quantity::fmt_qty};
 
 /// One of a group's two discount slots as the group stores it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,7 +21,7 @@ pub struct GroupMember {
     pub id: i64,
     pub barcode: String,
     pub name: String,
-    pub stock: i64,
+    pub stock: f64,
     pub markup_group_id: Option<i64>,
 }
 
@@ -44,7 +44,7 @@ pub struct Groupable {
     pub id: i64,
     pub barcode: String,
     pub name: String,
-    pub stock: i64,
+    pub stock: f64,
     pub markup_group_id: Option<i64>,
     pub in_group: bool,
     /// The other group it is in now: (kind, id, name).
@@ -77,7 +77,7 @@ pub struct GroupSaved {
     pub added: u32,
     pub moved: u32,
     pub removed: u32,
-    pub stock_moved_in: i64,
+    pub stock_moved_in: f64,
     /// Cases that were repriced because the group's numbers changed.
     pub cases: Vec<String>,
 }
@@ -88,7 +88,7 @@ pub struct ChangeNotes {
     /// (product, name of the group it leaves)
     pub moved: Vec<(String, String)>,
     /// Units of the added products' own stock that move into a variant group's shared stock.
-    pub stock_in: i64,
+    pub stock_in: f64,
     pub removed: u32,
     /// Products leaving a variant group (their own stock starts at 0; the group keeps its stock).
     pub removed_lose_stock: u32,
@@ -166,8 +166,8 @@ pub fn save_confirm_text(notes: &ChangeNotes, markup: Option<(&str, usize)>) -> 
         let list: Vec<String> = notes.moved.iter().map(|(p, g)| format!("{p} (from {g})")).collect();
         lines.push(format!("Leaving their current group: {}.", list.join(", ")));
     }
-    if notes.stock_in != 0 {
-        lines.push(format!("{} units of the added products' own stock move into the group's shared stock.", notes.stock_in));
+    if notes.stock_in != 0.0 {
+        lines.push(format!("{} units of the added products' own stock move into the group's shared stock.", fmt_qty(notes.stock_in)));
     }
     if let Some((name, n)) = markup {
         if n > 0 {
@@ -240,7 +240,7 @@ mod tests {
     fn the_confirmation_says_what_will_happen_and_is_empty_when_nothing_needs_saying() {
         assert_eq!(save_confirm_text(&ChangeNotes::default(), None), "");
         assert_eq!(save_confirm_text(&ChangeNotes::default(), Some(("FOODS", 0))), "");
-        let notes = ChangeNotes { moved: vec![("COLA".into(), "FANTA".into())], stock_in: 12, removed: 2, removed_lose_stock: 2 };
+        let notes = ChangeNotes { moved: vec![("COLA".into(), "FANTA".into())], stock_in: 12.0, removed: 2, removed_lose_stock: 2 };
         let text = save_confirm_text(&notes, Some(("FOODS", 3)));
         assert_eq!(
             text,
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn the_status_line_after_a_save() {
-        let r = GroupSaved { id: 1, created: false, added: 2, moved: 0, removed: 1, stock_moved_in: 0, cases: vec!["A CASE".into(), "B CASE".into()] };
+        let r = GroupSaved { id: 1, created: false, added: 2, moved: 0, removed: 1, stock_moved_in: 0.0, cases: vec!["A CASE".into(), "B CASE".into()] };
         assert_eq!(saved_summary(GroupKind::Alias, &r), "Saved the alias group. 2 added. 1 taken out. Repriced: A CASE, B CASE.");
         assert_eq!(saved_summary(GroupKind::Variant, &GroupSaved::default()), "Saved the variant group.");
     }

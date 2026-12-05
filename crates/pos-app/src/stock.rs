@@ -309,7 +309,7 @@ impl Env {
 
     // ── adjust dialog ──
 
-    fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: i64) {
+    fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: f64) {
         let threshold = self.st.lock().unwrap().threshold;
         win.set_adj_current(stock_words(stock).into());
         win.set_adj_level(StockLevel::of(stock, threshold).code());
@@ -354,6 +354,7 @@ impl Env {
             Ok(q) => i64::from(q),
             Err(e) => return self.feedback(win, false, &e),
         };
+        let qty = qty as f64;
         let delta = if add { qty } else { -qty };
         let reason = REASONS.get(win.get_adj_reason_index().max(0) as usize).copied().unwrap_or("Other");
         let result = match target {
@@ -388,8 +389,8 @@ impl Env {
             .rows
             .iter()
             .map(|r| HistoryRowData {
-                change: format!("{}{}", if r.change > 0 { "+" } else { "" }, r.change).into(),
-                up: r.change > 0,
+                change: format!("{}{}", if r.change > 0.0 { "+" } else { "" }, pos_core::fmt_qty(r.change)).into(),
+                up: r.change > 0.0,
                 reason: r.reason.as_str().into(),
                 by: r.by.map_or("—".to_string(), |id| names.get(&id).cloned().unwrap_or_else(|| format!("user {id}"))).into(),
                 at: r.at.as_str().into(),

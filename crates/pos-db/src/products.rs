@@ -947,7 +947,7 @@ mod tests {
         assert_eq!((by("7UP 500ML").cost_cents, by("7UP 500ML").price_cents), (3000, 4500));
         assert_eq!(by("PEPSI 500ML").price_cents, 4500);
         // variant members show the group's price AND shared stock
-        assert_eq!((by("DOVE ROSE").price_cents, by("DOVE ROSE").stock), (25_000, 40));
+        assert_eq!((by("DOVE ROSE").price_cents, by("DOVE ROSE").stock), (25_000, 40.0));
         // standalone shows its own, with cents kept exact
         assert_eq!((by("CHICKEN BREAST").cost_cents, by("CHICKEN BREAST").price_cents), (45_050, 61_225));
     }

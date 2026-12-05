@@ -1216,9 +1216,10 @@ impl Env {
                 if let Some(name) = &outcome.update.repriced_single {
                     lines.push(format!("The single {name} was repriced to follow its case."));
                 }
-                if outcome.moved_stock != 0 {
+                if outcome.moved_stock != 0.0 {
                     let units = outcome.moved_stock.abs();
-                    let plural = if units == 1 { "" } else { "s" };
+                    let plural = if units == 1.0 { "" } else { "s" };
+                    let units = pos_core::fmt_qty(units);
                     lines.push(if joined {
                         format!("{units} unit{plural} of stock moved into the group's shared stock.")
                     } else {
