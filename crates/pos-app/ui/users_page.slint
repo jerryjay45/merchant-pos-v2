@@ -1,0 +1,280 @@
+// Setup > Users (manager): the list of accounts and the Add / Edit User dialog.
+// State lives in a global (UsersState) so the Rust side needs no window properties.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, Select, AmberButton, OutlineButton } from "widgets.slint";
+
+export struct UserRowData {
+    id: int,
+    name: string,
+    username: string,
+    role: string,
+    /// 0 cashier, 1 supervisor, 2 manager (picks the colour)
+    role-code: int,
+    active: bool,
+}
+
+export global UsersState {
+    in property <[UserRowData]> rows;
+    in-out property <string> search;
+    in-out property <int> role-index;
+    in property <string> empty;
+
+    in-out property <bool> dialog-open;
+    in property <string> dialog-title;
+    in-out property <string> d-name;
+    in-out property <string> d-username;
+    in-out property <string> d-password;
+    in-out property <int> d-role-index;
+    in-out property <bool> d-active: true;
+    in property <string> d-error;
+    in property <bool> d-can-delete;
+    in property <string> d-password-placeholder;
+
+    callback filter-changed();
+    callback add();
+    callback edit(int);
+    callback save();
+    callback delete-user();
+    callback cancel();
+}
+
+component HeaderText inherits Text {
+    color: Theme.accent;
+    font-size: 11px;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+export component UsersPage inherits Rectangle {
+    background: Theme.warm-white;
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 24px;
+
+        body := VerticalLayout {
+            y: 0px;
+            width: parent.width;
+            padding-left: max(16px, (parent.width - 960px) / 2);
+            padding-right: max(16px, (parent.width - 960px) / 2);
+            padding-top: 12px;
+            spacing: 10px;
+            alignment: start;
+
+            Rectangle {
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                height: card.preferred-height;
+                card := VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 38px;
+                        Field {
+                            horizontal-stretch: 1;
+                            text <=> UsersState.search;
+                            placeholder: "🔍  Search users…";
+                            edited(t) => { UsersState.filter-changed(); }
+                        }
+                        Select {
+                            width: 150px;
+                            options: ["All Roles", "cashier", "supervisor", "manager"];
+                            index <=> UsersState.role-index;
+                            selected(i) => { UsersState.filter-changed(); }
+                        }
+                        AmberButton {
+                            width: 120px;
+                            text: "+ Add User";
+                            clicked => { UsersState.add(); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 32px;
+                        background: Theme.dark;
+                        border-radius: 4px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            HeaderText { text: "Name"; horizontal-stretch: 1; }
+                            HeaderText { text: "Username"; width: 170px; }
+                            HeaderText { text: "Role"; width: 110px; horizontal-alignment: center; }
+                            HeaderText { text: "Status"; width: 90px; horizontal-alignment: center; }
+                            Rectangle { width: 70px; }
+                        }
+                    }
+                    for u[i] in UsersState.rows : Rectangle {
+                        height: 40px;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                        TouchArea { double-clicked => { UsersState.edit(i); } }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            Text { text: u.name; horizontal-stretch: 1; color: u.active ? Theme.text : Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                            Text { text: u.username; width: 170px; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                            Text {
+                                text: u.role;
+                                width: 110px;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                color: u.role-code == 2 ? Theme.red : u.role-code == 1 ? Theme.accent-dark : #2B5FA8;
+                            }
+                            Text {
+                                text: u.active ? "Active" : "Inactive";
+                                width: 90px;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                color: u.active ? Theme.green : Theme.red;
+                            }
+                            Rectangle {
+                                width: 70px;
+                                Rectangle {
+                                    width: 58px;
+                                    height: 26px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 5px;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+                                    background: edit-touch.has-hover ? #FBF3DF : transparent;
+                                    Text { text: "Edit"; color: Theme.accent-dark; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                    edit-touch := TouchArea { clicked => { UsersState.edit(i); } }
+                                }
+                            }
+                        }
+                    }
+                    if UsersState.rows.length == 0 : Text {
+                        text: UsersState.empty;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        height: 34px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Labeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 5px;
+    Text { text: root.label.to-uppercase(); color: Theme.label; font-size: 11px; font-weight: 700; }
+    @children
+}
+
+/// The modal Add / Edit User dialog; the window shows it while UsersState.dialog-open.
+export component UserDialog inherits Rectangle {
+    background: #00000066;
+    TouchArea { }
+
+    init => { name-field.focus-input(); }
+
+    Rectangle {
+        width: 380px;
+        height: dialog-col.preferred-height;
+        background: white;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        dialog-col := VerticalLayout {
+            Rectangle {
+                height: 52px;
+                background: Theme.dark;
+                Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+                Text { x: 18px; text: UsersState.dialog-title; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; overflow: elide; width: parent.width - 70px; }
+                Rectangle {
+                    x: parent.width - 46px;
+                    y: (parent.height - self.height) / 2;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: x-touch.has-hover ? #FFFFFF30 : transparent;
+                    Text { text: "✕"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    x-touch := TouchArea { clicked => { UsersState.cancel(); } }
+                }
+            }
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 18px;
+                padding-bottom: 18px;
+                spacing: 14px;
+
+                Labeled {
+                    label: "Full Name";
+                    name-field := Field {
+                        text <=> UsersState.d-name;
+                        placeholder: "e.g. Jane Smith";
+                        force-upper: true;
+                        accepted => { user-field.focus-input(); }
+                    }
+                }
+                Labeled {
+                    label: "Username";
+                    user-field := Field {
+                        text <=> UsersState.d-username;
+                        placeholder: "Login username";
+                        force-upper: true;
+                        accepted => { pw-field.focus-input(); }
+                    }
+                }
+                Labeled {
+                    label: "Password";
+                    pw-field := Field {
+                        text <=> UsersState.d-password;
+                        placeholder: UsersState.d-password-placeholder;
+                        secret: true;
+                        force-upper: true;
+                        accepted => { UsersState.save(); }
+                    }
+                }
+                Labeled {
+                    label: "Role";
+                    Select {
+                        options: ["cashier", "supervisor", "manager"];
+                        index <=> UsersState.d-role-index;
+                    }
+                }
+                CheckRow { text: "Active"; checked <=> UsersState.d-active; }
+                if UsersState.d-error != "" : Text {
+                    text: UsersState.d-error;
+                    color: Theme.red;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 40px;
+                    if UsersState.d-can-delete : Rectangle {
+                        width: 84px;
+                        border-radius: 20px;
+                        background: del-touch.has-hover ? Theme.red : Theme.red-light;
+                        Text { text: "Delete"; color: del-touch.has-hover ? white : Theme.red; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        del-touch := TouchArea { clicked => { UsersState.delete-user(); } }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    OutlineButton { width: 90px; text: "Cancel"; clicked => { UsersState.cancel(); } }
+                    AmberButton { width: 110px; height: 40px; text: "💾  Save"; clicked => { UsersState.save(); } }
+                }
+            }
+        }
+    }
+}

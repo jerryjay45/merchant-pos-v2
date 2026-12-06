@@ -1,0 +1,359 @@
+// Setup (manager): Business, Tax & Currency, Checkout & Appearance, Cash Drawer and Permissions.
+// Each page keeps what is typed in a global (BusinessState, ...), so the Rust side reads and
+// writes it without the window having to carry dozens of properties, and so unsaved edits are still
+// there to be noticed at logout after you leave the page.
+
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, Select, AmberButton } from "widgets.slint";
+
+// ───────────────────────────── state ─────────────────────────────
+
+export global BusinessState {
+    in-out property <string> name;
+    in-out property <string> subtitle;
+    in-out property <string> address;
+    in-out property <string> phone;
+    in-out property <string> email;
+    in-out property <string> tax-id;
+    in-out property <string> footer;
+    in-out property <string> status;
+    in-out property <bool> status-ok;
+    callback edited();
+    callback save();
+}
+
+export global TaxState {
+    in-out property <string> gct;
+    in-out property <string> currency;
+    in-out property <string> terminal;
+    in-out property <string> status;
+    in-out property <bool> status-ok;
+    callback edited();
+    callback save();
+}
+
+export global CheckoutState {
+    in-out property <int> theme-index;
+    in-out property <string> quick;
+    in-out property <string> status;
+    in-out property <bool> status-ok;
+    callback edited();
+    callback save();
+}
+
+export global DrawerState {
+    in-out property <bool> enabled;
+    in-out property <bool> count;
+    in-out property <string> float;
+    in-out property <string> status;
+    in-out property <bool> status-ok;
+    callback edited();
+    callback save();
+}
+
+export global PermState {
+    in-out property <bool> remove-auth;
+    in-out property <bool> session-gate;
+    in-out property <bool> cart-qty-edit;
+    in-out property <string> status;
+    in-out property <bool> status-ok;
+    callback edited();
+    callback save();
+}
+
+// ───────────────────────────── building blocks ─────────────────────────────
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    wrap: word-wrap;
+}
+
+// A label, the field (the children) and its hint underneath.
+component FormRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 3px;
+    Text { text: root.label; color: Theme.label; font-size: 12px; font-weight: 600; }
+    @children
+    if root.hint != "" : Hint { text: root.hint; }
+}
+
+// A tick box with its explanation indented under it.
+component ToggleBlock inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    changed checked => { root.toggled(); }
+    spacing: 2px;
+    opacity: root.enabled ? 1.0 : 0.5;
+    Rectangle {
+        height: 26px;
+        CheckRow { text: root.label; checked <=> root.checked; }
+        if !root.enabled : TouchArea { }   // swallows the click while it is switched off
+    }
+    HorizontalLayout {
+        padding-left: 28px;
+        Hint { horizontal-stretch: 1; text: root.hint; }
+    }
+}
+
+// The page frame: scrolling column, a white card for the fields, the status line and the Save button.
+component SettingsShell inherits Rectangle {
+    in property <string> title;
+    in property <string> save-text;
+    in property <string> status-text;
+    in property <bool> status-ok;
+    callback save();
+    background: Theme.warm-white;
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 24px;
+
+        body := VerticalLayout {
+            y: 0px;
+            width: parent.width;
+            padding-left: max(20px, (parent.width - 760px) / 2);
+            padding-right: max(20px, (parent.width - 760px) / 2);
+            padding-top: 16px;
+            padding-bottom: 8px;
+            spacing: 14px;
+            alignment: start;
+
+            Rectangle {
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                height: card.preferred-height;
+                card := VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: root.title; color: Theme.accent-dark; font-size: 12px; font-weight: 800; }
+                    @children
+                }
+            }
+            if root.status-text != "" : Text {
+                text: root.status-text;
+                color: root.status-ok ? Theme.green : Theme.red;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            AmberButton {
+                height: 38px;
+                text: root.save-text;
+                clicked => { root.save(); }
+            }
+        }
+    }
+}
+
+// ───────────────────────────── the pages ─────────────────────────────
+
+export component BusinessPage inherits SettingsShell {
+    title: "Business Information";
+    save-text: "💾  Save Business Info";
+    status-text: BusinessState.status;
+    status-ok: BusinessState.status-ok;
+    save => { BusinessState.save(); }
+
+    FormRow {
+        label: "Business Name";
+        hint: "Press Enter to start a new line - each line prints on its own line, centred. A line that is too long wraps by itself.";
+        TextEdit {
+            height: 64px;
+            text <=> BusinessState.name;
+            placeholder-text: "e.g. JOHN'S SUPERMARKET";
+            edited(t) => { BusinessState.edited(); }
+        }
+    }
+    FormRow {
+        label: "Second Line";
+        hint: "Optional. Printed under the name in regular type (a branch, or a tagline).";
+        Field { text <=> BusinessState.subtitle; placeholder: "e.g. PORTMORE BRANCH"; edited(t) => { BusinessState.edited(); } }
+    }
+    FormRow {
+        label: "Address";
+        hint: "One line per printed line, e.g. street, town, parish. A line that is too long wraps by itself.";
+        TextEdit {
+            height: 100px;
+            text <=> BusinessState.address;
+            placeholder-text: "e.g. 12 MAIN STREET\nPORTMORE, ST. CATHERINE";
+            edited(t) => { BusinessState.edited(); }
+        }
+    }
+    FormRow { label: "Phone"; Field { text <=> BusinessState.phone; placeholder: "Phone"; edited(t) => { BusinessState.edited(); } } }
+    FormRow { label: "Email"; Field { text <=> BusinessState.email; placeholder: "Email"; edited(t) => { BusinessState.edited(); } } }
+    FormRow { label: "Tax ID"; Field { text <=> BusinessState.tax-id; placeholder: "Tax ID / TRN"; edited(t) => { BusinessState.edited(); } } }
+    FormRow {
+        label: "Receipt Footer";
+        Field { text <=> BusinessState.footer; placeholder: "e.g. Thank you!"; edited(t) => { BusinessState.edited(); } accepted => { BusinessState.save(); } }
+    }
+}
+
+export component TaxPage inherits SettingsShell {
+    title: "Tax & Currency";
+    save-text: "💾  Save Tax & Currency";
+    status-text: TaxState.status;
+    status-ok: TaxState.status-ok;
+    save => { TaxState.save(); }
+
+    FormRow {
+        label: "GCT / Tax Rate";
+        hint: "Applied to all GCT-applicable products at checkout.";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Field { width: 140px; text <=> TaxState.gct; placeholder: "16.5"; edited(t) => { TaxState.edited(); } }
+            Text { text: "%"; color: Theme.label; font-size: 13px; vertical-alignment: center; }
+        }
+    }
+    FormRow {
+        label: "Currency symbol";
+        hint: "Shown on the cashier screen, receipts and price tags.";
+        HorizontalLayout {
+            alignment: start;
+            Field { width: 140px; text <=> TaxState.currency; placeholder: "e.g. $  or  J$"; edited(t) => { TaxState.edited(); } }
+        }
+    }
+    FormRow {
+        label: "Terminal ID";
+        hint: "Letters and numbers only, up to 10 characters. It prefixes every receipt number (T01-0001). Give each terminal its own ID.";
+        HorizontalLayout {
+            alignment: start;
+            Field {
+                width: 200px;
+                text <=> TaxState.terminal;
+                placeholder: "e.g. T01  or  MAIN";
+                force-upper: true;
+                edited(t) => { TaxState.edited(); }
+                accepted => { TaxState.save(); }
+            }
+        }
+    }
+}
+
+export component CheckoutPage inherits SettingsShell {
+    title: "Checkout & Appearance";
+    save-text: "💾  Save Checkout & Appearance";
+    status-text: CheckoutState.status;
+    status-ok: CheckoutState.status-ok;
+    save => { CheckoutState.save(); }
+
+    FormRow {
+        label: "Colour theme";
+        hint: "Takes effect the next time the program starts.";
+        HorizontalLayout {
+            alignment: start;
+            Select {
+                width: 220px;
+                options: ["Amber (default)", "Blue", "Green", "High contrast"];
+                index <=> CheckoutState.theme-index;
+                selected(i) => { CheckoutState.edited(); }
+            }
+        }
+    }
+    FormRow {
+        label: "Quick-cash amounts";
+        hint: "Quick-cash buttons at checkout (the first 4 are shown).";
+        Field { text <=> CheckoutState.quick; placeholder: "e.g. 5, 10, 20, 50"; edited(t) => { CheckoutState.edited(); } accepted => { CheckoutState.save(); } }
+    }
+}
+
+export component DrawerPage inherits SettingsShell {
+    title: "Cash Drawer";
+    save-text: "💾  Save Cash Drawer";
+    status-text: DrawerState.status;
+    status-ok: DrawerState.status-ok;
+    save => { DrawerState.save(); }
+
+    Rectangle {
+        background: Theme.warm-white;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        height: drawer-box.preferred-height;
+        drawer-box := VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            ToggleBlock {
+                label: "Track the cash drawer (opening float, counted cash and variance)";
+                hint: "When on, every new session starts with the standard float. A supervisor or manager counts the drawer when the session closes, and the Reports tab and the Z-report show expected cash, counted cash and the variance. When off, none of this appears anywhere.";
+                checked <=> DrawerState.enabled;
+                toggled => { DrawerState.edited(); }
+            }
+            ToggleBlock {
+                label: "Count the drawer when a session closes";
+                hint: "When on, closing a session asks for the counted cash, and the report shows the variance (over or short). Turn it off to keep the float, paid-outs and expected cash without ever counting: nothing shows as \"count pending\" and no variance is calculated. A count that was already saved is kept.";
+                enabled: DrawerState.enabled;
+                checked <=> DrawerState.count;
+                toggled => { DrawerState.edited(); }
+            }
+        }
+    }
+    FormRow {
+        label: "Standard float";
+        hint: "The cash every session starts with. Sessions that open automatically at login use it. Each session keeps the amount it opened with, so changing this never alters old sessions.";
+        HorizontalLayout {
+            alignment: start;
+            Field {
+                width: 160px;
+                text <=> DrawerState.float;
+                placeholder: "0.00";
+                active: DrawerState.enabled;
+                edited(t) => { DrawerState.edited(); }
+                accepted => { DrawerState.save(); }
+            }
+        }
+    }
+    Hint {
+        text: "For one shift that needs a different amount, a supervisor or manager can change that session's float from the Cash button on the Reports tab, or enter it when opening the session by hand. Only a manager can correct a count once it is saved.";
+    }
+}
+
+export component PermissionsPage inherits SettingsShell {
+    title: "Cashier Permissions";
+    save-text: "💾  Save Permissions";
+    status-text: PermState.status;
+    status-ok: PermState.status-ok;
+    save => { PermState.save(); }
+
+    Rectangle {
+        background: Theme.warm-white;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        height: perm-box.preferred-height;
+        perm-box := VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            ToggleBlock {
+                label: "Require supervisor authorisation to remove items from cart";
+                hint: "When enabled, cashiers must have a supervisor enter their password to remove any cart item.";
+                checked <=> PermState.remove-auth;
+                toggled => { PermState.edited(); }
+            }
+            ToggleBlock {
+                label: "Require cashiers to open a session before selling";
+                hint: "When enabled, cashiers see a session gate on login and cannot ring sales until a session is opened.";
+                checked <=> PermState.session-gate;
+                toggled => { PermState.edited(); }
+            }
+            ToggleBlock {
+                label: "Allow cashiers to edit item quantity directly in the cart";
+                hint: "When enabled, cashiers can double-click the Qty cell in the cart to change the quantity.";
+                checked <=> PermState.cart-qty-edit;
+                toggled => { PermState.edited(); }
+            }
+        }
+    }
+}

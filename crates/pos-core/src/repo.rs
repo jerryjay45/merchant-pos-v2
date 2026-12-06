@@ -59,6 +59,12 @@ pub trait ConfigRepository: Send + Sync {
     /// Writes several settings in ONE transaction: all of them or, on any error, none.
     fn set_many(&self, pairs: &[(String, String)]) -> Result<(), StorageError>;
     fn business(&self) -> Result<Business, StorageError>;
+    /// The whole business record (name, second line, address, phone, email, tax id, footer).
+    fn business_details(&self) -> Result<crate::setup_settings::BusinessDetails, StorageError>;
+    /// Saves exactly what is given, blank fields included (the Setup > Business page can clear a
+    /// field; the first-run wizard's `apply_setup` keeps current values for blank ones). The
+    /// caller normalises first.
+    fn save_business_details(&self, details: &crate::setup_settings::BusinessDetails) -> Result<(), StorageError>;
 
     /// Writes the business row and the settings in ONE transaction: either everything is
     /// applied or, on any error, nothing is. Empty business fields are left unchanged,
@@ -78,6 +84,11 @@ pub trait ConfigRepository: Send + Sync {
 
     fn get_int(&self, key: &str, default: i64) -> Result<i64, StorageError> {
         Ok(self.get(key)?.and_then(|v| v.trim().parse().ok()).unwrap_or(default))
+    }
+
+    /// A number setting; missing or not a number gives `default` (like Python's `get_float`).
+    fn get_float(&self, key: &str, default: f64) -> Result<f64, StorageError> {
+        Ok(self.get(key)?.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(default))
     }
 }
 
@@ -116,6 +127,12 @@ impl<T: ConfigRepository + ?Sized> ConfigRepository for Arc<T> {
     }
     fn business(&self) -> Result<Business, StorageError> {
         (**self).business()
+    }
+    fn business_details(&self) -> Result<crate::setup_settings::BusinessDetails, StorageError> {
+        (**self).business_details()
+    }
+    fn save_business_details(&self, d: &crate::setup_settings::BusinessDetails) -> Result<(), StorageError> {
+        (**self).save_business_details(d)
     }
     fn apply_setup(&self, b: &BusinessInfo, s: &[(String, String)]) -> Result<(), StorageError> {
         (**self).apply_setup(b, s)

@@ -12,6 +12,8 @@ use crate::{supervisor::Ctx, SupervisorWindow};
 struct State {
     /// What is stored (what the page showed when it opened, or what was last saved).
     saved: StockSettings,
+    /// Has the page been opened? A page that never was has nothing that could be unsaved.
+    loaded: bool,
 }
 
 #[derive(Clone)]
@@ -33,6 +35,9 @@ impl Page {
     /// Are there edits that were never saved? (Asked before logging out.)
     pub fn is_dirty(&self) -> bool {
         let Some(win) = self.0.weak.upgrade() else { return false };
+        if !self.0.st.borrow().loaded {
+            return false;
+        }
         // a threshold that is not a number counts as an edit too
         match self.0.read(&win) {
             Ok(now) => now != self.0.st.borrow().saved,
@@ -56,7 +61,11 @@ impl Env {
     fn load(&self, win: &SupervisorWindow) {
         match StockSettings::load(&*self.ctx.config) {
             Ok(s) => {
-                self.st.borrow_mut().saved = s;
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.saved = s;
+                    st.loaded = true;
+                }
                 self.show(win, s);
                 status(win, true, "");
             }
@@ -87,7 +96,7 @@ impl Env {
 
 /// Connects the page to storage.
 pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>) -> Page {
-    let env = Env { weak: win.as_weak(), ctx, st: Rc::new(RefCell::new(State { saved: StockSettings::default() })) };
+    let env = Env { weak: win.as_weak(), ctx, st: Rc::new(RefCell::new(State { saved: StockSettings::default(), loaded: false })) };
     let e = env.clone();
     // an edit clears yesterday's "saved" message so it never describes the new, unsaved state
     win.on_ss_edited(move || {
