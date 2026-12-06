@@ -125,14 +125,14 @@ impl Packaging {
 }
 
 /// What a save did, for the confirmation message.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PackagingOutcome {
     pub id: i64,
     /// The new single or case a packaging operation created.
     pub created_id: Option<i64>,
     pub update: UpdateOutcome,
     /// Units of stock that moved (into a new single, or into a variant group).
-    pub moved_stock: i64,
+    pub moved_stock: f64,
 }
 
 /// What "the group takes over" would change, shown before it is done.
@@ -147,9 +147,9 @@ pub struct JoinPreview {
     pub old_price_cents: i64,
     pub new_cost_cents: i64,
     pub new_price_cents: i64,
-    pub moved_stock: i64,
-    pub group_stock_before: i64,
-    pub group_stock_after: i64,
+    pub moved_stock: f64,
+    pub group_stock_before: f64,
+    pub group_stock_after: f64,
 }
 
 /// How a product sits in a case/single pair.
@@ -175,7 +175,7 @@ pub struct PackProduct {
     pub barcode: String,
     pub cost_cents: i64,
     pub price_cents: i64,
-    pub stock: i64,
+    pub stock: f64,
     /// Set for a case.
     pub case: Option<CaseSetting>,
 }

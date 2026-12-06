@@ -9,6 +9,7 @@ use crate::{
     money::{format_money, to_cents},
     packaging::JoinPreview,
     product_edit::GroupKind,
+    quantity::fmt_qty,
 };
 
 /// The check digit of an EAN-13 whose first twelve digits are `body`.
@@ -106,9 +107,9 @@ pub fn join_question(p: &JoinPreview, symbol: &str) -> String {
     if p.group_kind == GroupKind::Variant {
         s.push_str(&format!(
             "\n\nIts stock moves into the group's shared stock: {} → {} ({} units).",
-            p.group_stock_before,
-            p.group_stock_after,
-            p.moved_stock,
+            fmt_qty(p.group_stock_before),
+            fmt_qty(p.group_stock_after),
+            fmt_qty(p.moved_stock),
         ));
     } else {
         s.push_str("\n\nStock stays on the single.");
@@ -202,9 +203,9 @@ mod tests {
             old_price_cents: 3000,
             new_cost_cents: 3000,
             new_price_cents: 3300,
-            moved_stock: 10,
-            group_stock_before: 24,
-            group_stock_after: 34,
+            moved_stock: 10.0,
+            group_stock_before: 24.0,
+            group_stock_after: 34.0,
         };
         let q = join_question(&p, "$");
         assert!(q.contains("will join the variant group COLA"));

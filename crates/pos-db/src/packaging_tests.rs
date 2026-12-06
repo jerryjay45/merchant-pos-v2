@@ -73,7 +73,7 @@ fn edit(db: &ProductsDb, id: i64, f: impl FnOnce(&mut ProductWrite)) -> Result<p
 struct Row {
     cost: f64,
     price: f64,
-    stock: i64,
+    stock: f64,
     is_case: i64,
     qty: Option<i64>,
     master: Option<String>,
@@ -341,7 +341,7 @@ fn turning_an_existing_product_into_a_case_moves_its_stock_to_the_single() {
     db.with_conn(|c| c.execute("UPDATE products SET stock = 5 WHERE id = ?1", [existing]).unwrap());
     let out = db.save(Some(existing), &w("COLA", "COLA", 2400, 3000), Some(&Packaging::AddSingle(single_spec("SINGLE"))), PCT).unwrap();
     let single = out.created_id.unwrap();
-    assert_eq!((out.moved_stock, row(&db, single).stock, row(&db, existing).stock), (120, 120, 0));
+    assert_eq!((out.moved_stock, row(&db, single).stock, row(&db, existing).stock), (120.0, 120.0, 0.0));
     let reasons: Vec<String> = db.with_conn(|c| {
         let mut s = c.prepare("SELECT reason FROM stock_adjustments WHERE product_id IN (?1, ?2) ORDER BY id").unwrap();
         s.query_map([existing, single], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect()
@@ -476,7 +476,7 @@ fn the_group_takes_over_a_single_that_followed_a_case() {
     db.with_conn(|c| c.execute("UPDATE products SET stock = 120 WHERE id = ?1", [single]).unwrap());
     let join = JoinGroup { mode: PriceMode::Markup, price_cents: 0 };
     let pre = db.preview_join_group(single, (GroupKind::Variant, 1), &join, PCT).unwrap();
-    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24, 120, 40, 160));
+    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24, 120.0, 40.0, 160.0));
     assert_eq!((pre.old_cost_cents, pre.old_price_cents, pre.new_cost_cents, pre.new_price_cents), (2400, 3000, 288000, 316800));
     // previewing changed nothing
     assert_eq!(row(&db, case).master.as_deref(), Some("case"));
@@ -484,11 +484,11 @@ fn the_group_takes_over_a_single_that_followed_a_case() {
     let mut p = write_of(&db.get(single).unwrap().unwrap());
     p.variant_group_id = Some(1);
     let out = db.save(Some(single), &p, Some(&Packaging::JoinGroup(join)), PCT).unwrap();
-    assert_eq!(out.moved_stock, 120);
+    assert_eq!(out.moved_stock, 120.0);
     let c = row(&db, case);
     assert_eq!((c.master.clone(), c.single_mode.clone(), c.case_mode.clone()), (None, None, None));
     money(&c, 2880.00, 3168.00);
-    assert_eq!((row(&db, single).stock, db.with_conn(|c| c.query_row("SELECT stock FROM variant_groups WHERE id = 1", [], |r| r.get::<_, i64>(0)).unwrap())), (0, 160));
+    assert_eq!((row(&db, single).stock, db.with_conn(|c| c.query_row("SELECT stock FROM variant_groups WHERE id = 1", [], |r| r.get::<_, f64>(0)).unwrap())), (0.0, 160.0));
     assert_eq!(db.pack_info(case).unwrap().role, PackRole::CaseOfSingle);
 }
 
@@ -499,7 +499,7 @@ fn an_alias_group_takes_over_without_moving_stock_and_a_priceless_group_is_refus
     db.with_conn(|c| c.execute("UPDATE products SET stock = 7 WHERE id = ?1", [single]).unwrap());
     let join = JoinGroup { mode: PriceMode::PackDiscount { percent: 10.0 }, price_cents: 0 };
     let pre = db.preview_join_group(single, (GroupKind::Alias, 1), &join, PCT).unwrap();
-    assert_eq!((pre.moved_stock, pre.new_cost_cents, pre.new_price_cents), (0, 72000, 97200), "24 x 30.00 cost, 24 x 45.00 less 10 %");
+    assert_eq!((pre.moved_stock, pre.new_cost_cents, pre.new_price_cents), (0.0, 72000, 97200), "24 x 30.00 cost, 24 x 45.00 less 10 %");
     let e = db.preview_join_group(single, (GroupKind::Variant, 2), &join, PCT).unwrap_err();
     assert!(invalid(e).contains("has no cost yet"));
     let plain = add(&db, "P1", "PLAIN", 100, 150);
@@ -667,4 +667,51 @@ fn the_first_product_in_an_empty_group_gives_it_its_cost_through_save() {
         let (c, pr): (f64, f64) = db.with_conn(|c| c.query_row(&format!("SELECT cost, selling_price FROM {table} WHERE id = ?1"), [g2.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap());
         assert_eq!((c, pr), (2.5, 3.5), "{table}: an existing product moved in sets the empty group's cost");
     }
+}
+
+/// A case's parent picker leaves cases (and the case itself) out in the query, so a long run of cases
+/// can never push every valid product beyond the limit.
+#[test]
+fn the_parent_picker_filters_in_the_query_and_keeps_variant_members() {
+    use pos_core::GroupKind;
+    let db = db();
+    // 5 cases whose names sort before the real product
+    for i in 0..5 {
+        let mut c = w(&format!("C{i}"), &format!("AAA CASE {i}"), 100, 200);
+        c.case = Some(pos_core::CaseSetting::new(None, 6, pos_core::PriceMode::Markup));
+        db.add(&c, 0.10).unwrap();
+    }
+    let real = add(&db, "R1", "AAA REAL SINGLE", 100, 200);
+    let got = db.case_parent_candidates("AAA", None, 3).unwrap();
+    assert_eq!(got.iter().map(|r| r.id).collect::<Vec<_>>(), [real], "limit 3, yet the one valid match is found");
+    assert!(db.case_parent_candidates("AAA", Some(real), 3).unwrap().is_empty(), "the case itself is never offered");
+    assert_eq!(db.case_parent_candidates("", None, 50).unwrap().len(), 1);
+    // a variant-group member is allowed, and says which group it is in
+    let g = db.create_price_group(GroupKind::Variant, "DOVE").unwrap();
+    let mut m = w("V1", "DOVE ROSE", 400, 600);
+    m.variant_group_id = Some(g.id);
+    db.add(&m, 0.10).unwrap();
+    let got = db.case_parent_candidates("dove", None, 10).unwrap();
+    assert_eq!(got.len(), 1);
+    assert!(matches!(&got[0].membership, pos_core::Membership::Variant(n) if n == "DOVE"));
+}
+
+/// Editing a group member compares with the GROUP's numbers, not its stale own columns: an edit that
+/// happens to equal the stale value must still reach the group.
+#[test]
+fn an_edit_that_matches_a_members_stale_own_cost_still_updates_the_group() {
+    use pos_core::GroupKind;
+    let db = db();
+    let g = db.create_price_group(GroupKind::Alias, "FANTA").unwrap();
+    let mut m = w("F1", "FANTA 500", 500, 700);
+    m.alias_group_id = Some(g.id);
+    let id = db.add(&m, 0.10).unwrap(); // the group now costs 5.00 / 7.00
+    // the member's own columns go stale (the group is the authority)
+    db.with_conn(|c| c.execute("UPDATE products SET cost = 1.0, selling_price = 2.0 WHERE id = ?1", [id]).unwrap());
+    let mut edit = m.clone();
+    edit.cost_cents = 100; // the same as the stale own value, different from the group's 5.00
+    edit.price_cents = 200;
+    let out = db.update(id, &edit, 0.10).unwrap();
+    assert_eq!(out.group_sync.map(|s| (s.cost_cents, s.price_cents)), Some((100, 200)), "the edit reached the group");
+    assert_eq!(db.get(id).unwrap().unwrap().cost_cents, 100);
 }

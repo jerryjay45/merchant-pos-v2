@@ -3,6 +3,7 @@
 use pos_core::{
     catalog::{ListPage, ListQuery},
     product_edit::ProductError,
+    quantity::clean_qty,
     repo::StorageError,
     stock::{History, HistoryRow, PoolRow, StockChange, StockFilter, StockRepository, StockRow, StockSummary},
 };
@@ -24,7 +25,7 @@ fn stock_row(r: &rusqlite::Row) -> rusqlite::Result<StockRow> {
         id: r.get(0)?,
         name: r.get(1)?,
         group: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-        stock: r.get(3)?,
+        stock: r.get::<_, f64>(3)?,
         shared_with: r.get(4)?,
     })
 }
@@ -38,16 +39,20 @@ fn clean_reason(reason: &str) -> String {
 }
 
 /// Changes a variant group's pool by `delta` (it may go below 0: oversold) and logs the change.
-fn adjust_pool_tx(conn: &Connection, group_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
-    let (name, before): (String, i64) = conn
+/// Stock is kept to three decimals (`ROUND(x, 3)`), so 0.1 taken three times leaves 0.7, not 0.7000000000000001.
+fn adjust_pool_tx(conn: &Connection, group_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
+    let delta = clean_qty(delta);
+    let (name, before): (String, f64) = conn
         .query_row("SELECT name, stock FROM variant_groups WHERE id = ?1", [group_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(storage)?
         .ok_or(ProductError::NotFound)?;
-    let after = before + delta;
+    let before = clean_qty(before);
+    let after = clean_qty(before + delta);
     let applied = delta;
-    if applied != 0 {
-        conn.execute("UPDATE variant_groups SET stock = ?1 WHERE id = ?2", params![after, group_id]).map_err(storage)?;
+    if applied != 0.0 {
+        // in one statement, so two tills changing the same pool never overwrite each other
+        conn.execute("UPDATE variant_groups SET stock = ROUND(stock + ?1, 3) WHERE id = ?2", params![applied, group_id]).map_err(storage)?;
         conn.execute(
             "INSERT INTO stock_adjustments (variant_group_id, qty_change, reason, adjusted_by) VALUES (?1, ?2, ?3, ?4)",
             params![group_id, applied, clean_reason(reason), user_id],
@@ -65,7 +70,7 @@ fn history_of(conn: &Connection, column: &str, id: i64, title: String, limit: u3
         ))
         .map_err(storage)?;
     let rows = stmt
-        .query_map(params![id, limit], |r| Ok(HistoryRow { change: r.get(0)?, reason: r.get(1)?, by: r.get(2)?, at: r.get(3)? }))
+        .query_map(params![id, limit], |r| Ok(HistoryRow { change: r.get::<_, f64>(0)?, reason: r.get(1)?, by: r.get(2)?, at: r.get(3)? }))
         .map_err(storage)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(storage)?;
@@ -146,7 +151,7 @@ impl StockRepository for ProductsDb {
             .prepare("SELECT id, name, stock FROM variant_groups WHERE name LIKE ?1 ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT ?2 OFFSET ?3")
             .map_err(storage)?;
         let rows = stmt
-            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get(2)? }))
+            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)? }))
             .map_err(storage)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
@@ -161,16 +166,17 @@ impl StockRepository for ProductsDb {
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         conn.query_row("SELECT id, name, stock FROM variant_groups WHERE id = ?1", [group_id], |r| {
-            Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get(2)? })
+            Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)? })
         })
         .optional()
         .map_err(storage)
     }
 
-    fn adjust_product(&self, product_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
+    fn adjust_product(&self, product_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
+        let delta = clean_qty(delta);
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
-        let (group, before): (Option<i64>, i64) = tx
+        let (group, before): (Option<i64>, f64) = tx
             .query_row("SELECT variant_group_id, stock FROM products WHERE id = ?1", [product_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()
             .map_err(storage)?
@@ -179,12 +185,13 @@ impl StockRepository for ProductsDb {
             // flavours and scents share one pool: it is the group's stock that moves
             Some(g) => adjust_pool_tx(&tx, g, delta, reason, user_id)?,
             None => {
-                let after = before + delta;
+                let before = clean_qty(before);
+                let after = clean_qty(before + delta);
                 let applied = delta;
-                if applied != 0 {
+                if applied != 0.0 {
                     tx.execute(
-                        "UPDATE products SET stock = ?1, updated_at = datetime('now', 'localtime') WHERE id = ?2",
-                        params![after, product_id],
+                        "UPDATE products SET stock = ROUND(stock + ?1, 3), updated_at = datetime('now', 'localtime') WHERE id = ?2",
+                        params![applied, product_id],
                     )
                     .map_err(storage)?;
                     tx.execute(
@@ -200,7 +207,7 @@ impl StockRepository for ProductsDb {
         Ok(change)
     }
 
-    fn adjust_pool(&self, group_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
+    fn adjust_pool(&self, group_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
         let change = adjust_pool_tx(&tx, group_id, delta, reason, user_id)?;
@@ -276,7 +283,7 @@ mod tests {
         let (db, _, _) = shop();
         let all = db.stock_list(StockFilter::All, 5, &page("", 50, 0)).unwrap();
         assert_eq!(names(&all), ["BREAD", "CHIPS BBQ", "CHIPS SALT", "COLA", "MILK", "WATER"]);
-        assert_eq!(all.rows[1].stock, 4, "a variant member shows the shared pool");
+        assert_eq!(all.rows[1].stock, 4.0, "a variant member shows the shared pool");
         assert_eq!(all.rows[1].shared_with.as_deref(), Some("CHIPS"));
         let low = db.stock_list(StockFilter::Low, 5, &page("", 50, 0)).unwrap();
         assert_eq!(names(&low), ["COLA"], "1 to 5; WATER is out, the chips are covered by their pool");
@@ -298,7 +305,7 @@ mod tests {
         assert_eq!(names(&db.stock_list(StockFilter::All, 5, &page("4", 50, 0)).unwrap()), ["BREAD"], "search matches barcodes too");
         assert_eq!(db.stock_list(StockFilter::Out, 5, &page("cola", 50, 0)).unwrap().total, 0);
         let pools = db.pool_list(&page("chi", 20, 0)).unwrap();
-        assert_eq!((pools.total, pools.rows[0].stock), (1, 4));
+        assert_eq!((pools.total, pools.rows[0].stock), (1, 4.0));
         assert_eq!(db.pool_of(pools.rows[0].id).unwrap().unwrap().name, "CHIPS");
         assert_eq!(db.pool_of(9999).unwrap(), None);
     }
@@ -307,48 +314,48 @@ mod tests {
     fn adding_and_removing_stock_is_logged_and_may_go_below_zero() {
         let (db, _, _) = shop();
         let cola = db.stock_list(StockFilter::All, 5, &page("cola", 5, 0)).unwrap().rows[0].id;
-        let c = db.adjust_product(cola, 12, "Restock", Some(7)).unwrap();
-        assert_eq!((c.before, c.after, c.applied), (3, 15, 12));
+        let c = db.adjust_product(cola, 12.0, "Restock", Some(7)).unwrap();
+        assert_eq!((c.before, c.after, c.applied), (3.0, 15.0, 12.0));
         // removing more than is there oversells: stock goes negative and the log says what was asked
-        let c = db.adjust_product(cola, -40, "Damaged / Lost", Some(7)).unwrap();
-        assert_eq!((c.before, c.after, c.applied), (15, -25, -40));
+        let c = db.adjust_product(cola, -40.0, "Damaged / Lost", Some(7)).unwrap();
+        assert_eq!((c.before, c.after, c.applied), (15.0, -25.0, -40.0));
         assert_eq!(c.message(), "Removed 40. Stock is now -25 (oversold by 25).");
         // a delivery balances it again
-        let c = db.adjust_product(cola, 30, "Restock", Some(7)).unwrap();
-        assert_eq!((c.before, c.after), (-25, 5));
+        let c = db.adjust_product(cola, 30.0, "Restock", Some(7)).unwrap();
+        assert_eq!((c.before, c.after), (-25.0, 5.0));
         let h = db.product_history(cola, 200).unwrap();
         assert_eq!(h.title, "COLA");
         assert_eq!(
             h.rows.iter().map(|r| (r.change, r.reason.as_str(), r.by)).collect::<Vec<_>>(),
-            [(30, "Restock", Some(7)), (-40, "Damaged / Lost", Some(7)), (12, "Restock", Some(7))]
+            [(30.0, "Restock", Some(7)), (-40.0, "Damaged / Lost", Some(7)), (12.0, "Restock", Some(7))]
         );
-        assert_eq!(db.stock_of(cola).unwrap().unwrap().stock, 5);
-        assert_eq!(db.adjust_product(9999, 1, "Restock", None), Err(ProductError::NotFound));
+        assert_eq!(db.stock_of(cola).unwrap().unwrap().stock, 5.0);
+        assert_eq!(db.adjust_product(9999, 1.0, "Restock", None), Err(ProductError::NotFound));
     }
 
     #[test]
     fn oversold_products_count_as_out_and_come_first() {
         let (db, _, g) = shop();
         let water = db.stock_list(StockFilter::Out, 5, &page("water", 5, 0)).unwrap().rows[0].id;
-        db.adjust_product(water, -2, "Correction", None).unwrap();
-        db.adjust_pool(g, -9, "Correction", None).unwrap(); // pool 4 -> -5
+        db.adjust_product(water, -2.0, "Correction", None).unwrap();
+        db.adjust_pool(g, -9.0, "Correction", None).unwrap(); // pool 4 -> -5
         assert_eq!(names(&db.stock_list(StockFilter::Out, 5, &page("", 50, 0)).unwrap()), ["WATER"]);
         assert_eq!(db.stock_list(StockFilter::Low, 5, &page("", 50, 0)).unwrap().total, 1, "-2 is out, not low");
         let s = db.stock_summary(5).unwrap();
         assert_eq!((s.out, s.low, s.pools_low), (1, 1, 1));
         assert_eq!(s.examples, ["WATER", "COLA"], "the most oversold is listed first");
-        assert_eq!(db.pool_of(g).unwrap().unwrap().stock, -5);
+        assert_eq!(db.pool_of(g).unwrap().unwrap().stock, -5.0);
     }
 
     #[test]
     fn variant_members_move_the_shared_pool_and_share_its_history() {
         let (db, bbq, g) = shop();
         let salt = db.stock_list(StockFilter::All, 5, &page("salt", 5, 0)).unwrap().rows[0].id;
-        let c = db.adjust_product(bbq, 20, "Restock", Some(1)).unwrap();
-        assert_eq!((c.before, c.after, c.shared_with.as_deref()), (4, 24, Some("CHIPS")));
-        assert_eq!(db.stock_of(salt).unwrap().unwrap().stock, 24, "the other flavour sees the same pool");
-        db.adjust_product(salt, -4, "Correction", Some(2)).unwrap();
-        assert_eq!(db.pool_list(&page("", 10, 0)).unwrap().rows[0].stock, 20);
+        let c = db.adjust_product(bbq, 20.0, "Restock", Some(1)).unwrap();
+        assert_eq!((c.before, c.after, c.shared_with.as_deref()), (4.0, 24.0, Some("CHIPS")));
+        assert_eq!(db.stock_of(salt).unwrap().unwrap().stock, 24.0, "the other flavour sees the same pool");
+        db.adjust_product(salt, -4.0, "Correction", Some(2)).unwrap();
+        assert_eq!(db.pool_list(&page("", 10, 0)).unwrap().rows[0].stock, 20.0);
         // either flavour's history is the pool's history
         let hb = db.product_history(bbq, 10).unwrap();
         let hs = db.product_history(salt, 10).unwrap();
@@ -357,9 +364,9 @@ mod tests {
         assert_eq!(hb.rows.len(), 2);
         assert_eq!(db.pool_history(g, 10).unwrap().rows, hb.rows);
         // the pool itself can be adjusted directly
-        let c = db.adjust_pool(g, -100, "Damaged / Lost", None).unwrap();
-        assert_eq!((c.after, c.applied), (-80, -100));
-        assert_eq!(db.adjust_pool(9999, 1, "Restock", None), Err(ProductError::NotFound));
+        let c = db.adjust_pool(g, -100.0, "Damaged / Lost", None).unwrap();
+        assert_eq!((c.after, c.applied), (-80.0, -100.0));
+        assert_eq!(db.adjust_pool(9999, 1.0, "Restock", None), Err(ProductError::NotFound));
     }
 
     #[test]
@@ -367,10 +374,10 @@ mod tests {
         let (db, _, _) = shop();
         let id = db.stock_list(StockFilter::All, 5, &page("milk", 5, 0)).unwrap().rows[0].id;
         for i in 1..=5 {
-            db.adjust_product(id, i, if i == 3 { "  " } else { "Restock" }, None).unwrap();
+            db.adjust_product(id, f64::from(i), if i == 3 { "  " } else { "Restock" }, None).unwrap();
         }
         let h = db.product_history(id, 3).unwrap();
-        assert_eq!(h.rows.iter().map(|r| r.change).collect::<Vec<_>>(), [5, 4, 3], "newest first, limited");
+        assert_eq!(h.rows.iter().map(|r| r.change).collect::<Vec<_>>(), [5.0, 4.0, 3.0], "newest first, limited");
         assert_eq!(h.rows[2].reason, "Other");
     }
 
@@ -407,5 +414,57 @@ mod tests {
         assert_eq!(found.rows.len(), 10);
         eprintln!("summary + three list pages over 60,000 products: {elapsed:?}");
         assert!(elapsed.as_millis() < 1000, "took {elapsed:?}");
+    }
+
+    #[test]
+    fn stock_keeps_three_decimals_so_tenths_add_up_and_whole_numbers_stay_whole() {
+        let (db, _, _) = shop();
+        let id = db.stock_list(StockFilter::All, 5, &page("milk", 5, 0)).unwrap().rows[0].id; // MILK 12
+        // 0.1 taken three times leaves 11.7, not 11.700000000000001
+        for _ in 0..3 {
+            db.adjust_product(id, -0.1, "Correction", None).unwrap();
+        }
+        assert_eq!(db.stock_of(id).unwrap().unwrap().stock, 11.7);
+        let c = db.adjust_product(id, 0.3, "Correction", None).unwrap();
+        assert_eq!((c.before, c.after, c.applied), (11.7, 12.0, 0.3));
+        assert_eq!(c.message(), "Added 0.3. Stock is now 12.");
+        // a half is a half, and the history keeps it
+        let c = db.adjust_product(id, -12.5, "Damaged / Lost", None).unwrap();
+        assert_eq!(c.after, -0.5);
+        assert_eq!(c.message(), "Removed 12.5. Stock is now -0.5 (oversold by 0.5).");
+        let h = db.product_history(id, 10).unwrap();
+        assert_eq!(h.rows[0].change, -12.5);
+        // more than three decimals are rounded to three, never stored
+        db.adjust_product(id, 0.12345, "Correction", None).unwrap();
+        assert_eq!(db.stock_of(id).unwrap().unwrap().stock, -0.377);
+    }
+
+    #[test]
+    fn a_fractional_stock_a_python_till_left_behind_can_be_read_listed_and_adjusted() {
+        // Python's ROUND(stock - 0.5, 3) leaves a REAL in the column: reading it must not fail
+        let (db, _, g) = shop();
+        let id = db.stock_list(StockFilter::All, 5, &page("bread", 5, 0)).unwrap().rows[0].id; // BREAD 40
+        db.with_conn(|c| {
+            c.execute("UPDATE products SET stock = 3.5 WHERE id = ?1", [id]).unwrap();
+            c.execute("UPDATE variant_groups SET stock = 0.75 WHERE id = ?1", [g]).unwrap();
+        });
+        assert_eq!(db.stock_of(id).unwrap().unwrap().stock, 3.5);
+        assert_eq!(db.pool_of(g).unwrap().unwrap().stock, 0.75);
+        assert!(db.stock_list(StockFilter::All, 5, &page("", 50, 0)).unwrap().rows.iter().any(|r| r.stock == 3.5));
+        // 3.5 is low (5 or fewer), 0.75 is a low pool: neither is "out"
+        let low = db.stock_list(StockFilter::Low, 5, &page("", 50, 0)).unwrap();
+        assert!(low.rows.iter().any(|r| r.id == id));
+        let s = db.stock_summary(5).unwrap();
+        assert_eq!(s.pools_low, 1);
+        // whole-number adjustments on top of it keep the fraction
+        let c = db.adjust_product(id, 2.0, "Restock", None).unwrap();
+        assert_eq!((c.before, c.after), (3.5, 5.5));
+        assert_eq!(db.adjust_pool(g, -1.0, "Correction", None).unwrap().after, -0.25);
+        // and the number a whole stock is stored as is an integer again (no 12.0 in the column)
+        let raw: String = db.with_conn(|c| c.query_row("SELECT typeof(stock) FROM products WHERE id = ?1", [id], |r| r.get(0)).unwrap());
+        assert_eq!(raw, "real");
+        db.adjust_product(id, 0.5, "Restock", None).unwrap(); // 6.0
+        let raw: String = db.with_conn(|c| c.query_row("SELECT typeof(stock) FROM products WHERE id = ?1", [id], |r| r.get(0)).unwrap());
+        assert_eq!(raw, "integer");
     }
 }

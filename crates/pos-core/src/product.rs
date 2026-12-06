@@ -26,7 +26,7 @@ pub enum Membership {
 
 /// One line of the product list. Money is in cents, already resolved:
 /// variant group, then alias group, then the product's own value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProductRow {
     pub id: i64,
     pub barcode: String,
@@ -34,7 +34,7 @@ pub struct ProductRow {
     pub group_name: Option<String>,
     pub cost_cents: i64,
     pub price_cents: i64,
-    pub stock: i64,
+    pub stock: f64,
     pub gct: bool,
     pub membership: Membership,
 }
@@ -62,7 +62,7 @@ pub struct ProductQuery {
     pub offset: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProductPage {
     pub rows: Vec<ProductRow>,
     /// All products matching the search, not just this page.
@@ -101,6 +101,11 @@ pub trait ProductRepository: Send + Sync {
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError>;
     /// How a product sits in a case/single pair.
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError>;
+    /// Products a case can be made of, matching `search` by name or barcode. A case can't be made
+    /// of another case or of itself, and that is decided IN the query, so `limit` results are all
+    /// usable (filtering afterwards let a run of cases hide every valid match behind it). Members of
+    /// a variant group are allowed: the case then takes the group's cost and stock.
+    fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError>;
     /// Is this barcode already used by a product? (For the Generate button.)
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError>;
     /// Returns false when the product doesn't exist.
@@ -143,6 +148,9 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
         (**self).barcode_exists(barcode)
+    }
+    fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError> {
+        (**self).case_parent_candidates(search, exclude_id, limit)
     }
     fn delete(&self, id: i64) -> Result<bool, StorageError> {
         (**self).delete(id)
@@ -291,7 +299,7 @@ mod tests {
     fn tags_match_the_python_list() {
         let mut r = ProductRow {
             id: 1, barcode: "1".into(), name: "X".into(), group_name: None, cost_cents: 0,
-            price_cents: 0, stock: 0, gct: true, membership: Membership::Standalone,
+            price_cents: 0, stock: 0.0, gct: true, membership: Membership::Standalone,
         };
         assert_eq!(r.tags(), ["GCT"]);
         r.membership = Membership::Case;

@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { SearchBar, PagerBar, SmallButton } from "widgets.slint";
+import { SearchBar, PagerBar, SmallButton, AmberButton, OutlineButton } from "widgets.slint";
 
 export struct ItemGroupRowData {
     name: string,
@@ -39,6 +39,10 @@ export component ItemGroupsPage inherits Rectangle {
     callback prev();
     callback next();
     callback delete-group(int);
+    callback new-group();
+    callback search-edited();
+    callback refresh();
+    callback edit-group(int);
 
     background: Theme.warm-white;
 
@@ -70,30 +74,22 @@ export component ItemGroupsPage inherits Rectangle {
                     padding: 16px;
                     spacing: 8px;
 
-                    Text { text: "Alias & variant groups"; color: Theme.accent-dark; font-size: 12px; font-weight: 800; }
                     Text {
-                        text: root.kind-index == 0
-                            ? "Alias group: products with different barcodes that are really the same item. They share one cost and price."
-                            : "Variant group: flavours or sizes of one item. They share one cost, price and stock.";
-                        color: Theme.muted;
-                        font-size: 11px;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: "Deleting a group never deletes its products. They stay, standalone, with the cost and price the group gave them.";
-                        color: Theme.muted;
-                        font-size: 11px;
+                        text: "Alias groups share a cost, price and discount. Variant groups also share stock. Taking a product out of a group, or deleting the group, never deletes the product: it stays, standalone, with the cost, price and discounts the group gave it.";
+                        color: Theme.label;
+                        font-size: 12px;
                         wrap: word-wrap;
                     }
 
-                    // Alias | Variant
+                    // Alias | Variant | search | New group
                     HorizontalLayout {
                         spacing: 8px;
                         height: 36px;
                         for label[i] in ["Alias groups", "Variant groups"] : Rectangle {
+                            width: 130px;
                             border-radius: 8px;
                             border-width: 1.5px;
-                            border-color: Theme.accent;
+                            border-color: i == root.kind-index ? Theme.accent : Theme.border;
                             background: i == root.kind-index ? Theme.accent : white;
                             Text {
                                 text: label;
@@ -101,7 +97,7 @@ export component ItemGroupsPage inherits Rectangle {
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
-                                color: i == root.kind-index ? Theme.accent-darker : Theme.label;
+                                color: Theme.dark;
                             }
                             TouchArea {
                                 clicked => {
@@ -112,13 +108,26 @@ export component ItemGroupsPage inherits Rectangle {
                                 }
                             }
                         }
-                    }
-
-                    SearchBar {
-                        text <=> root.search;
-                        placeholder: "Search groups by name...";
-                        submitted => { root.search-submitted(); }
-                        cleared => { root.search-cleared(); }
+                        SearchBar {
+                            horizontal-stretch: 1;
+                            text <=> root.search;
+                            placeholder: "Search groups by name...";
+                            submitted => { root.search-submitted(); }
+                            cleared => { root.search-cleared(); }
+                            edited(t) => { root.search-edited(); }
+                        }
+                        OutlineButton {
+                            width: 100px;
+                            height: 34px;
+                            y: 4px;
+                            text: "↻  Refresh";
+                            clicked => { root.refresh(); }
+                        }
+                        AmberButton {
+                            width: 130px;
+                            text: "＋ New group";
+                            clicked => { root.new-group(); }
+                        }
                     }
                     HorizontalLayout {
                         height: 22px;
@@ -129,11 +138,12 @@ export component ItemGroupsPage inherits Rectangle {
                         HeaderText { text: "COST"; width: 80px; }
                         HeaderText { text: "PRICE"; width: 80px; }
                         HeaderText { text: root.kind-index == 1 ? "STOCK" : ""; width: 70px; }
-                        Rectangle { width: 64px; }
+                        Rectangle { width: 140px; }
                     }
                     for g[i] in root.rows : Rectangle {
                         height: 40px;
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                        TouchArea { double-clicked => { root.edit-group(i); } }
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 2px;
@@ -144,14 +154,25 @@ export component ItemGroupsPage inherits Rectangle {
                             Text { text: g.price; width: 80px; font-size: 12px; color: Theme.label; vertical-alignment: center; }
                             Text { text: g.stock; width: 70px; font-size: 12px; color: g.stock.starts-with("-") ? Theme.red : Theme.label; vertical-alignment: center; }
                             Rectangle {
-                                width: 64px;
-                                SmallButton {
-                                    width: 58px;
-                                    y: (parent.height - self.height) / 2;
-                                    text: "Delete";
-                                    tone: Theme.red;
-                                    hover-bg: Theme.red-light;
-                                    clicked => { root.delete-group(i); }
+                                width: 140px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    SmallButton {
+                                        width: 68px;
+                                        y: (parent.height - self.height) / 2;
+                                        text: "Delete…";
+                                        tone: Theme.red;
+                                        hover-bg: Theme.red-light;
+                                        clicked => { root.delete-group(i); }
+                                    }
+                                    SmallButton {
+                                        width: 56px;
+                                        y: (parent.height - self.height) / 2;
+                                        text: "Edit";
+                                        tone: Theme.text;
+                                        hover-bg: #FBF3DF;
+                                        clicked => { root.edit-group(i); }
+                                    }
                                 }
                             }
                         }

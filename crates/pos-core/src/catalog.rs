@@ -8,6 +8,7 @@
 
 use crate::{
     discount::{fmt_percent, DiscountLevel, MAX_MIN_QTY, MAX_PERCENT, MIN_PERCENT},
+    item_group_form::{ChangeNotes, GroupDetail, GroupSave, GroupSaved, Groupable},
     product_edit::{GroupKind, ProductError},
     repo::StorageError,
 };
@@ -137,7 +138,7 @@ pub struct ItemGroupRow {
     pub cost_cents: i64,
     pub price_cents: i64,
     /// Variant groups share one stock; alias groups have none.
-    pub stock: Option<i64>,
+    pub stock: Option<f64>,
 }
 
 /// What deleting a group does, shown before it happens (and returned after it).
@@ -151,47 +152,50 @@ pub struct GroupDeletePreview {
     pub cost_cents: i64,
     pub price_cents: i64,
     /// A variant group's shared stock. It cannot be split between the members.
-    pub stock: i64,
+    pub stock: f64,
     /// The group has discounts of its own that the members take over.
     pub has_discounts: bool,
 }
 
 impl GroupDeletePreview {
-    /// The question the page asks before deleting.
-    pub fn question(&self, symbol: &str) -> String {
-        use crate::money::format_money;
+    /// The question asked before deleting: what changes and what does not (same words as Python).
+    pub fn question(&self) -> String {
         let kind = match self.kind {
             GroupKind::Alias => "alias",
             GroupKind::Variant => "variant",
         };
-        let mut s = if self.member_count == 0 {
-            format!("Delete the {kind} group {}? It has no products.", self.name)
+        let n = self.member_count;
+        let mut lines = vec![format!("Delete the {kind} group {}?", self.name)];
+        if n == 0 {
+            lines.push("No products are in it.".to_string());
         } else {
-            let mut names = self.members.join(", ");
-            if self.member_count as usize > self.members.len() {
-                names.push_str(&format!(" and {} more", self.member_count as usize - self.members.len()));
-            }
-            format!(
-                "Delete the {kind} group {}?\n\n{} product{} will leave the group: {names}.\nEach keeps the cost ({}) and price ({}) the group gave it{}.",
-                self.name,
-                self.member_count,
-                if self.member_count == 1 { "" } else { "s" },
-                format_money(self.cost_cents, symbol),
-                format_money(self.price_cents, symbol),
-                if self.has_discounts { ", and its discounts" } else { "" },
-            )
-        };
-        if self.kind == GroupKind::Variant && self.member_count > 0 {
-            s.push_str(&format!(
-                "\n\nThe group's shared stock ({}) cannot be split between the products, so each starts at 0. Count them and add stock afterwards.",
-                self.stock
+            let what = if self.has_discounts { "its cost and price and discounts" } else { "its cost and price" };
+            lines.push(format!(
+                "{n} product{} in it will become ordinary product{} and keep {what}.",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "" } else { "s" },
             ));
         }
-        s
+        if self.kind == GroupKind::Variant && self.stock != 0.0 {
+            lines.push(format!(
+                "Its shared stock of {} will be lost: the products go back to their own stock, which starts at 0, so count and enter it again afterwards.",
+                crate::quantity::fmt_qty(self.stock)
+            ));
+        }
+        lines.join("\n\n")
     }
 }
 
 pub trait CatalogRepository: Send + Sync {
+    /// One group opened for editing: its numbers, discounts and the products in it.
+    fn item_group_detail(&self, kind: GroupKind, id: i64) -> Result<Option<GroupDetail>, StorageError>;
+    /// Products that can be ticked into a group (members first, then by name). Cases, and singles
+    /// that follow a case, are left out. `group_id` is None while the group is new.
+    fn groupable_products(&self, kind: GroupKind, group_id: Option<i64>, search: &str, limit: u32) -> Result<Vec<Groupable>, StorageError>;
+    /// What saving would do to the products, for the confirmation.
+    fn item_group_notes(&self, kind: GroupKind, group_id: Option<i64>, add: &[i64], moves: &[i64], remove: &[i64]) -> Result<ChangeNotes, StorageError>;
+    /// Creates or edits a group and puts products in and takes them out, all or nothing.
+    fn save_item_group(&self, kind: GroupKind, save: &GroupSave, case_profit_pct: f64) -> Result<GroupSaved, ProductError>;
     /// Alias or variant groups by name, one page at a time.
     fn item_groups(&self, kind: GroupKind, query: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError>;
     /// What deleting the group would do; refused (with the reason) while a mixed case is made of it.
@@ -226,6 +230,18 @@ pub trait CatalogRepository: Send + Sync {
 impl<T: CatalogRepository + ?Sized> CatalogRepository for std::sync::Arc<T> {
     fn item_groups(&self, kind: GroupKind, q: &ListQuery) -> Result<ListPage<ItemGroupRow>, StorageError> {
         (**self).item_groups(kind, q)
+    }
+    fn item_group_detail(&self, kind: GroupKind, id: i64) -> Result<Option<GroupDetail>, StorageError> {
+        (**self).item_group_detail(kind, id)
+    }
+    fn groupable_products(&self, kind: GroupKind, group_id: Option<i64>, search: &str, limit: u32) -> Result<Vec<Groupable>, StorageError> {
+        (**self).groupable_products(kind, group_id, search, limit)
+    }
+    fn item_group_notes(&self, kind: GroupKind, group_id: Option<i64>, add: &[i64], moves: &[i64], remove: &[i64]) -> Result<ChangeNotes, StorageError> {
+        (**self).item_group_notes(kind, group_id, add, moves, remove)
+    }
+    fn save_item_group(&self, kind: GroupKind, save: &GroupSave, case_profit_pct: f64) -> Result<GroupSaved, ProductError> {
+        (**self).save_item_group(kind, save, case_profit_pct)
     }
     fn preview_delete_item_group(&self, kind: GroupKind, id: i64) -> Result<GroupDeletePreview, ProductError> {
         (**self).preview_delete_item_group(kind, id)

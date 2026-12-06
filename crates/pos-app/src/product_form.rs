@@ -9,7 +9,7 @@ use pos_core::{
     case_preview, fmt_percent, format_money, free_in_store_barcode, join_question, parse_cost, parse_date, price_case,
     price_from_markup, price_hint, savings_cents, single_preview, warnings_for_edit, CaseLink, CaseSetting, ConfigRepository,
     DiscountLevel, DiscountSetting, Group, GroupKind, JoinGroup, Master, Membership, NewCase, NewGroupCase, NewSingle, PackInfo, PackRole,
-    Packaging, PriceGroup, PriceMode, ProductDetail, ProductDraft, ProductQuery, ProductRepository, ProductWrite, SingleMode,
+    Packaging, PriceGroup, PriceMode, ProductDetail, ProductDraft, ProductRepository, ProductWrite, SingleMode,
     SlotSetting, SlotSource, Unit,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -724,6 +724,16 @@ impl Env {
         if price < cost {
             hint.push_str("  Warning: this case would sell below its cost.");
         }
+        // a variant-group member as parent: its cost and stock are the group's
+        let parent = match &self.form.borrow().case_parent {
+            Some((CaseLink::Product(id), _)) => Some(*id),
+            _ => None,
+        };
+        if let Some(Ok(Some(p))) = parent.map(|id| self.ctx.products.get(id)) {
+            if let Membership::Variant(group) = &p.membership {
+                hint.push_str(&format!("\n{} is in the variant group {group}: the case takes the group's cost and uses the group's stock.", p.name));
+            }
+        }
         win.set_form_case_hint(hint.into());
     }
 
@@ -853,13 +863,19 @@ impl Env {
         let own = self.form.borrow().editing.as_ref().map(|p| p.id);
         let needle = text.trim().to_string();
         let entries: Vec<(i64, String)> = if products {
-            // a case can't be made of itself or of another case
-            match self.ctx.products.list(&ProductQuery { search: needle, limit: 40, offset: 0 }) {
-                Ok(page) => page
-                    .rows
+            // a case can't be made of itself or of another case: left out in the query itself, so the
+            // 40 shown are all usable. A variant-group member is allowed (the case takes the group's
+            // cost and stock) and says which group it is in.
+            match self.ctx.products.case_parent_candidates(&needle, own, 40) {
+                Ok(rows) => rows
                     .into_iter()
-                    .filter(|r| r.membership != Membership::Case && Some(r.id) != own)
-                    .map(|r| (r.id, format!("{}  ·  {}", r.name, r.barcode)))
+                    .map(|r| {
+                        let tag = match &r.membership {
+                            Membership::Variant(g) => format!("  ·  in group {g}"),
+                            _ => String::new(),
+                        };
+                        (r.id, format!("{}  ·  {}{tag}", r.name, r.barcode))
+                    })
                     .collect(),
                 Err(e) => {
                     win.set_chooser_error(format!("Could not search: {e}").into());
@@ -1200,9 +1216,10 @@ impl Env {
                 if let Some(name) = &outcome.update.repriced_single {
                     lines.push(format!("The single {name} was repriced to follow its case."));
                 }
-                if outcome.moved_stock != 0 {
+                if outcome.moved_stock != 0.0 {
                     let units = outcome.moved_stock.abs();
-                    let plural = if units == 1 { "" } else { "s" };
+                    let plural = if units == 1.0 { "" } else { "s" };
+                    let units = pos_core::fmt_qty(units);
                     lines.push(if joined {
                         format!("{units} unit{plural} of stock moved into the group's shared stock.")
                     } else {

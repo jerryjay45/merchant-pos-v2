@@ -182,7 +182,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let groups_page = groups::wire(&win, ctx.clone(), confirm_slot.clone());
     let stock_page = stock::wire(&win, ctx.clone(), user.id);
     let quick_page = quick_keys::wire(&win, ctx.clone());
-    let item_groups_page = crate::item_groups::wire(&win, ctx.clone(), confirm_slot.clone());
+    let item_groups_page = crate::item_groups::wire(&win, ctx.clone(), confirm_slot.clone(), user.id);
     let stock_settings_page = crate::stock_settings::wire(&win, ctx.clone());
 
     // Open the first area / first page.

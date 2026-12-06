@@ -364,7 +364,7 @@ mod ui_tests {
     use crate::{supervisor, SupervisorWindow};
 
     fn window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
-        i_slint_backend_testing::init_no_event_loop();
+        init_backend();
         let ctx = Arc::new(supervisor::Ctx {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
@@ -380,7 +380,6 @@ mod ui_tests {
         page.rows.into_iter().find(|r| r.barcode == barcode).unwrap_or_else(|| panic!("no product {barcode}")).id
     }
 
-    #[test]
     fn case_with_a_new_single_then_edit_then_unlink() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -435,7 +434,6 @@ mod ui_tests {
         assert_eq!(ctx.products.pack_info(single).unwrap().role, PackRole::None);
     }
 
-    #[test]
     fn a_regular_item_can_add_its_case() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -461,7 +459,6 @@ mod ui_tests {
         assert!(win.get_form_pack_info().contains("COLA 330ML CASE ×24"));
     }
 
-    #[test]
     fn a_missing_single_barcode_is_refused_and_nothing_is_saved() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -476,7 +473,6 @@ mod ui_tests {
         assert!(win.get_form_open());
         assert_eq!(ctx.products.list(&pos_core::ProductQuery { search: String::new(), limit: 10, offset: 0 }).unwrap().rows.len(), 0);
     }
-    #[test]
     fn the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost() {
         use pos_core::GroupKind;
         let (win, ctx) = window();
@@ -496,6 +492,19 @@ mod ui_tests {
         assert_eq!(g[0].cost_cents, 400, "the group is no longer at zero");
         assert!(g[0].price_cents > 0);
     }
+    /// Slint's platform belongs to the thread that set it, and the test harness gives every test its
+    /// own thread, so all the UI scenarios run one after another from `ui_scenarios` below.
+    fn init_backend() {
+        use std::cell::Cell;
+        thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+        DONE.with(|d| {
+            if !d.get() {
+                i_slint_backend_testing::init_integration_test_with_system_time();
+                d.set(true);
+            }
+        });
+    }
+
     /// Runs the event loop for a moment, so background list loads can land.
     fn pump() {
         slint::Timer::single_shot(std::time::Duration::from_millis(400), || {
@@ -504,11 +513,10 @@ mod ui_tests {
         slint::run_event_loop().unwrap();
     }
 
-    #[test]
     fn the_groups_page_lists_deletes_and_explains_a_refusal() {
         use pos_core::{CaseLink, CaseSetting, GroupKind, PriceMode, ProductWrite};
         use slint::Model;
-        i_slint_backend_testing::init_integration_test_with_system_time();
+        init_backend();
         let ctx = Arc::new(supervisor::Ctx {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
@@ -547,11 +555,11 @@ mod ui_tests {
 
         // delete the alias group: asked first, then the product stays with the group's numbers
         win.invoke_ig_delete(0);
-        assert_eq!(win.get_confirm_title().to_string(), "Delete group");
-        assert!(win.get_confirm_message().contains("1 product will leave the group: FANTA 500"));
+        assert_eq!(win.get_confirm_title().to_string(), "Delete alias group");
+        assert!(win.get_confirm_message().contains("1 product in it will become ordinary product and keep its cost and price."));
         win.invoke_confirmed();
         pump();
-        assert!(win.get_ig_status().contains("Deleted the alias group FANTA"), "{}", win.get_ig_status());
+        assert_eq!(win.get_ig_status().to_string(), "Deleted the alias group FANTA.");
         assert_eq!(win.get_ig_rows().row_count(), 0);
         let p = ctx.products.get(member).unwrap().unwrap();
         assert_eq!((p.cost_cents, p.price_cents, p.alias_group_id), (200, 300, None));
@@ -561,17 +569,16 @@ mod ui_tests {
         win.invoke_ig_kind_changed();
         pump();
         assert_eq!(win.get_ig_rows().row_count(), 1);
-        assert_eq!(win.get_ig_rows().row_data(0).unwrap().stock.to_string(), "Out");
+        assert_eq!(win.get_ig_rows().row_data(0).unwrap().stock.to_string(), "0");
         win.invoke_ig_delete(0);
         assert_eq!(win.get_confirm_title().to_string(), "");
-        assert!(win.get_ig_status().contains("DOVE 6 PACK") && win.get_ig_status().contains("Unlink"), "{}", win.get_ig_status());
+        assert!(win.get_ig_status().contains("DOVE 6 PACK") && win.get_ig_status().contains("different variant group"), "{}", win.get_ig_status());
         assert!(!win.get_ig_status_ok());
     }
-    #[test]
     fn stock_settings_load_validate_save_and_guard_logout() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use pos_core::ConfigRepository;
-        i_slint_backend_testing::init_no_event_loop();
+        init_backend();
         let ctx = Arc::new(supervisor::Ctx {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
@@ -621,5 +628,249 @@ mod ui_tests {
         win.set_ss_tracking(false);
         win.invoke_ss_save();
         assert_eq!(ctx.config.get("stock_tracking").unwrap().as_deref(), Some("0"));
+    }
+    // ── Item Groups: the list controls and the New / Edit form ──
+
+    fn groups_window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
+        init_backend();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+        });
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        (win, ctx)
+    }
+
+    fn open_groups_page(win: &SupervisorWindow) {
+        win.invoke_page_selected("itemgroups".into());
+        pump();
+    }
+
+    fn pw(barcode: &str, name: &str, cost: i64, price: i64) -> pos_core::ProductWrite {
+        pos_core::ProductWrite {
+            barcode: barcode.into(),
+            name: name.into(),
+            cost_cents: cost,
+            price_cents: price,
+            group_id: None,
+            alias_group_id: None,
+            variant_group_id: None,
+            gct: true,
+            discounts: Default::default(),
+            case: None,
+        }
+    }
+
+    fn the_groups_list_pages_searches_clears_and_refreshes() {
+        use pos_core::GroupKind;
+        use slint::Model;
+        let (win, ctx) = groups_window();
+        for i in 0..55 {
+            ctx.products.create_price_group(GroupKind::Alias, &format!("G{i:02}")).unwrap();
+        }
+        open_groups_page(&win);
+        assert_eq!(win.get_ig_rows().row_count(), 50);
+        assert_eq!(win.get_ig_range().to_string(), "Page 1 of 2  (55 groups)");
+        assert!(win.get_ig_can_next() && !win.get_ig_can_prev());
+        win.invoke_ig_next();
+        pump();
+        assert_eq!(win.get_ig_rows().row_count(), 5);
+        assert_eq!(win.get_ig_range().to_string(), "Page 2 of 2  (55 groups)");
+
+        // refresh reloads the page you are on and shows a group made elsewhere
+        ctx.products.create_price_group(GroupKind::Alias, "NEWLY MADE").unwrap();
+        win.invoke_ig_refresh();
+        pump();
+        assert_eq!(win.get_ig_rows().row_count(), 6);
+        assert_eq!(win.get_ig_range().to_string(), "Page 2 of 2  (56 groups)");
+
+        // searching goes back to page 1 and counts the matches
+        win.set_ig_search("g05".into());
+        win.invoke_ig_search_submitted();
+        pump();
+        assert_eq!(win.get_ig_rows().row_count(), 1);
+        assert_eq!(win.get_ig_range().to_string(), "Page 1 of 1  (1 group matches)");
+        win.set_ig_search("nothing like this".into());
+        win.invoke_ig_search_submitted();
+        pump();
+        assert!(win.get_ig_empty().contains("No alias groups match"), "{}", win.get_ig_empty());
+
+        // typing searches after a pause, without pressing Enter
+        win.set_ig_search("G1".into());
+        win.invoke_ig_search_edited();
+        pump(); // the pump runs the event loop for 400 ms, longer than the 300 ms pause
+        assert_eq!(win.get_ig_rows().row_count(), 10);
+
+        // clear empties the search and reloads from the first page
+        win.invoke_ig_search_cleared();
+        pump();
+        assert_eq!(win.get_ig_search().to_string(), "");
+        assert_eq!(win.get_ig_range().to_string(), "Page 1 of 2  (56 groups)");
+    }
+
+    fn a_new_group_ticks_products_asks_before_moving_one_and_saves_everything_together() {
+        use pos_core::{GroupKind, ProductRepository};
+        use slint::Model;
+        let (win, ctx) = groups_window();
+        let a = ctx.products.add(&pw("A", "COLA RED", 100, 150), 0.10).unwrap();
+        let b = ctx.products.add(&pw("B", "COLA BLUE", 100, 150), 0.10).unwrap();
+        let fanta = ctx.products.create_price_group(GroupKind::Variant, "FANTA").unwrap();
+        let mut c = pw("C", "COLA GREEN", 300, 450);
+        c.variant_group_id = Some(fanta.id);
+        let green = ctx.products.add(&c, 0.10).unwrap();
+        open_groups_page(&win);
+
+        win.invoke_ig_new();
+        assert!(win.get_gf_open());
+        assert_eq!(win.get_gf_title().to_string(), "New alias group");
+        assert!(win.get_gf_hint().starts_with("An alias group shares a cost, price and discount"));
+        win.set_gf_name("cola".into());
+        win.set_gf_cost("2".into());
+        win.invoke_gf_changed();
+        assert_eq!(win.get_gf_price().to_string(), "2.00", "no markup group: the price is the cost");
+        // search narrows the product list
+        win.set_gf_search("cola".into());
+        win.invoke_gf_search_changed();
+        assert_eq!(win.get_gf_rows().row_count(), 3);
+        let find = |name: &str| (0..win.get_gf_rows().row_count()).find(|i| win.get_gf_rows().row_data(*i).unwrap().text.starts_with(name)).unwrap() as i32;
+        win.invoke_gf_toggle(find("COLA RED"), true);
+        win.invoke_gf_toggle(find("COLA BLUE"), true);
+        assert_eq!(win.get_gf_count().to_string(), "2 products in the group  ·  2 to add");
+        // the one in the variant group FANTA is shown as such, and asks before it moves
+        let g = find("COLA GREEN");
+        assert_eq!(win.get_gf_rows().row_data(g as usize).unwrap().now_in.to_string(), "variant group FANTA");
+        win.invoke_gf_toggle(g, true);
+        assert_eq!(win.get_confirm_title().to_string(), "Move to this group?");
+        assert!(win.get_confirm_message().contains("COLA GREEN is already in the variant group FANTA"));
+        win.invoke_confirmed();
+        assert!(win.get_gf_rows().row_data(g as usize).unwrap().ticked);
+
+        // saving says what will change first
+        win.invoke_gf_save();
+        assert_eq!(win.get_confirm_title().to_string(), "Save group");
+        assert!(win.get_confirm_message().contains("Save the alias group COLA?"));
+        assert!(win.get_confirm_message().contains("Leaving their current group: COLA GREEN (from FANTA)."));
+        win.invoke_confirmed();
+        pump();
+        assert!(!win.get_gf_open());
+        assert_eq!(win.get_ig_status().to_string(), "Saved the alias group. 3 added.");
+        for id in [a, b, green] {
+            let p = ctx.products.get(id).unwrap().unwrap();
+            assert_eq!((p.cost_cents, p.price_cents), (200, 200), "every member sells at the group's cost and price");
+            assert!(p.alias_group_id.is_some() && p.variant_group_id.is_none());
+        }
+    }
+
+    fn editing_a_group_shows_its_numbers_unticking_takes_a_product_out_and_errors_keep_the_form_open() {
+        use pos_core::{CatalogRepository, GroupKind, ProductRepository};
+        use slint::Model;
+        let (win, ctx) = groups_window();
+        let g = ctx.products.create_price_group(GroupKind::Alias, "FANTA").unwrap();
+        let mut a = pw("A", "FANTA 500", 300, 450);
+        a.alias_group_id = Some(g.id);
+        let a = ctx.products.add(&a, 0.10).unwrap();
+        let mut b = pw("B", "FANTA 600", 1, 1);
+        b.alias_group_id = Some(g.id);
+        let b = ctx.products.add(&b, 0.10).unwrap();
+        ctx.products.create_price_group(GroupKind::Alias, "SPRITE").unwrap();
+        open_groups_page(&win);
+
+        win.invoke_ig_edit(0); // FANTA sorts first
+        assert_eq!(win.get_gf_title().to_string(), "Edit alias group");
+        assert_eq!(win.get_gf_name().to_string(), "FANTA");
+        assert_eq!(win.get_gf_cost().to_string(), "3.0000");
+        assert_eq!(win.get_gf_price().to_string(), "4.50", "the stored price is shown as it is");
+        assert_eq!(win.get_gf_count().to_string(), "2 products in the group");
+        // editing a discount does not recalculate the stored price
+        win.set_gf_d1_index(win.get_gf_discount_options().row_count() as i32 - 1); // Custom…
+        win.set_gf_d1_qty("3".into());
+        win.set_gf_d1_pct("4".into());
+        win.invoke_gf_changed();
+        assert_eq!(win.get_gf_price().to_string(), "4.50");
+
+        // a name that is taken: the error shows in the form and nothing is saved
+        win.set_gf_name("sprite".into());
+        win.invoke_gf_save();
+        assert!(win.get_gf_open());
+        assert_eq!(win.get_gf_error().to_string(), "An alias group named \"SPRITE\" already exists.");
+        win.set_gf_name("FANTA".into());
+
+        // untick FANTA 600: it is taken out and keeps the group's numbers
+        let row = (0..win.get_gf_rows().row_count()).find(|i| win.get_gf_rows().row_data(*i).unwrap().text.starts_with("FANTA 600")).unwrap() as i32;
+        win.invoke_gf_toggle(row, false);
+        assert_eq!(win.get_gf_count().to_string(), "1 product in the group  ·  1 to take out");
+        win.invoke_gf_save();
+        assert!(win.get_confirm_message().contains("1 product taken out will become ordinary products and keep the group's cost, price and discounts."));
+        win.invoke_confirmed();
+        pump();
+        assert!(!win.get_gf_open());
+        assert_eq!(win.get_ig_status().to_string(), "Saved the alias group. 1 taken out.");
+        let taken = ctx.products.get(b).unwrap().unwrap();
+        assert_eq!((taken.alias_group_id, taken.cost_cents, taken.price_cents), (None, 300, 450));
+        assert!(ctx.products.get(a).unwrap().unwrap().alias_group_id.is_some());
+        // cancel closes without saving
+        win.invoke_ig_edit(0);
+        win.set_gf_name("CHANGED".into());
+        win.invoke_gf_cancel();
+        assert!(!win.get_gf_open());
+        assert_eq!(ctx.products.item_group_detail(GroupKind::Alias, g.id).unwrap().unwrap().name, "FANTA");
+    }
+    fn the_stock_tab_shows_and_adjusts_decimal_stock() {
+        use pos_core::{ProductRepository, StockRepository};
+        use slint::Model;
+        let (win, ctx) = groups_window();
+        let half = ctx.products.add(&pw("H", "RICE BULK", 100, 150), 0.10).unwrap();
+        let tenths = ctx.products.add(&pw("T", "NUTS BULK", 100, 150), 0.10).unwrap();
+        // what a till selling by weight leaves behind: 3.5 on one, 0.1 + 0.2 on the other
+        ctx.products.adjust_product(half, 3.5, "Restock", None).unwrap();
+        ctx.products.adjust_product(tenths, 0.1, "Restock", None).unwrap();
+        ctx.products.adjust_product(tenths, 0.2, "Restock", None).unwrap();
+        win.invoke_page_selected("stock".into());
+        pump();
+        let rows = win.get_st_rows();
+        let row_of = |name: &str| (0..rows.row_count()).find(|i| rows.row_data(*i).unwrap().name == name).unwrap();
+        assert_eq!(rows.row_data(row_of("RICE BULK")).unwrap().stock.to_string(), "3.5 \u{26a0}", "low, and a half is shown as 3.5");
+        assert_eq!(rows.row_data(row_of("NUTS BULK")).unwrap().stock.to_string(), "0.3 \u{26a0}", "no float noise");
+        assert_eq!(rows.row_data(row_of("RICE BULK")).unwrap().level, 1);
+
+        // the adjust dialog starts from the real number and adds whole units to it
+        win.invoke_st_adjust(row_of("RICE BULK") as i32);
+        assert!(win.get_adj_open());
+        assert_eq!(win.get_adj_current().to_string(), "3.5");
+        win.set_adj_qty("2".into());
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_feedback().to_string(), "Added 2. Stock is now 5.5.");
+        assert_eq!(win.get_adj_current().to_string(), "5.5");
+        assert_eq!(ctx.products.stock_of(half).unwrap().unwrap().stock, 5.5);
+        win.set_adj_qty("6".into());
+        win.invoke_adj_remove();
+        assert_eq!(win.get_adj_feedback().to_string(), "Removed 6. Stock is now -0.5 (oversold by 0.5).");
+        win.invoke_adj_close();
+    }
+
+    #[test]
+    fn ui_scenarios() {
+        init_backend();
+        let scenarios: &[(&str, fn())] = &[
+            ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
+            ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
+            ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
+            ("a_missing_single_barcode_is_refused_and_nothing_is_saved", a_missing_single_barcode_is_refused_and_nothing_is_saved),
+            ("the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost", the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost),
+            ("the_groups_page_lists_deletes_and_explains_a_refusal", the_groups_page_lists_deletes_and_explains_a_refusal),
+            ("stock_settings_load_validate_save_and_guard_logout", stock_settings_load_validate_save_and_guard_logout),
+            ("the_groups_list_pages_searches_clears_and_refreshes", the_groups_list_pages_searches_clears_and_refreshes),
+            ("a_new_group_ticks_products_asks_before_moving_one_and_saves_everything_together", a_new_group_ticks_products_asks_before_moving_one_and_saves_everything_together),
+            ("editing_a_group_shows_its_numbers_unticking_takes_a_product_out_and_errors_keep_the_form_open", editing_a_group_shows_its_numbers_unticking_takes_a_product_out_and_errors_keep_the_form_open),
+        ];
+        let mut failed = Vec::new();
+        for (name, run) in scenarios {
+            if std::panic::catch_unwind(*run).is_err() {
+                failed.push(*name);
+            }
+        }
+        assert!(failed.is_empty(), "these UI scenarios failed: {failed:?}");
     }
 }

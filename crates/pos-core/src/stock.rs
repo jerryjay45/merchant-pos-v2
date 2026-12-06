@@ -4,7 +4,12 @@
 //! Stock lives on the product, except for products in a variant group (flavours, scents): they
 //! share one pool of stock kept on the group, so selling or adjusting any member moves the pool.
 
-use crate::{catalog::{ListPage, ListQuery}, product_edit::ProductError, repo::StorageError};
+use crate::{
+    catalog::{ListPage, ListQuery},
+    product_edit::ProductError,
+    quantity::{clean_qty, fmt_qty},
+    repo::StorageError,
+};
 
 /// Largest quantity one adjustment may move (like the Python spin box).
 pub const MAX_ADJUST: u32 = 99_999;
@@ -19,10 +24,10 @@ pub enum StockLevel {
 }
 
 impl StockLevel {
-    pub fn of(stock: i64, threshold: i64) -> Self {
-        if stock <= 0 {
+    pub fn of(stock: f64, threshold: i64) -> Self {
+        if stock <= 0.0 {
             StockLevel::Out
-        } else if stock <= threshold {
+        } else if stock <= threshold as f64 {
             StockLevel::Low
         } else {
             StockLevel::Ok
@@ -62,39 +67,40 @@ pub fn parse_qty(text: &str) -> Result<u32, String> {
 
 /// Stock as the lists show it (same as the Python Stock tab): `Out` at 0, `-3 Over` when it has
 /// been oversold, `4 \u{26a0}` when low, a plain number otherwise.
-pub fn stock_text(stock: i64, threshold: i64) -> String {
+pub fn stock_text(stock: f64, threshold: i64) -> String {
+    let stock = clean_qty(stock);
     match StockLevel::of(stock, threshold) {
-        StockLevel::Out if stock < 0 => format!("{stock} Over"),
+        StockLevel::Out if stock < 0.0 => format!("{} Over", fmt_qty(stock)),
         StockLevel::Out => "Out".to_string(),
-        StockLevel::Low => format!("{stock} \u{26a0}"),
-        StockLevel::Ok => stock.to_string(),
+        StockLevel::Low => format!("{} \u{26a0}", fmt_qty(stock)),
+        StockLevel::Ok => fmt_qty(stock),
     }
 }
 
 /// Stock in a sentence or a field: `12`, or `-3 (oversold)`.
-pub fn stock_words(stock: i64) -> String {
-    if stock < 0 { format!("{stock} (oversold)") } else { stock.to_string() }
+pub fn stock_words(stock: f64) -> String {
+    if stock < 0.0 { format!("{} (oversold)", fmt_qty(stock)) } else { fmt_qty(stock) }
 }
 
 /// A product in the stock list. `stock` is the effective stock: a variant-group member shows the
 /// group's shared stock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StockRow {
     pub id: i64,
     pub name: String,
     /// Markup group name ("" = none).
     pub group: String,
-    pub stock: i64,
+    pub stock: f64,
     /// The variant group whose stock this product shares.
     pub shared_with: Option<String>,
 }
 
 /// A variant group and its shared stock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PoolRow {
     pub id: i64,
     pub name: String,
-    pub stock: i64,
+    pub stock: f64,
 }
 
 /// What the alert bar above the lists is built from.
@@ -145,11 +151,11 @@ impl StockSummary {
 /// What an adjustment did. Stock may go below zero (oversold), like the Python app, so sales,
 /// refunds and deliveries balance: `applied` is always what was asked, and it is what the
 /// history records.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StockChange {
-    pub before: i64,
-    pub after: i64,
-    pub applied: i64,
+    pub before: f64,
+    pub after: f64,
+    pub applied: f64,
     /// The variant group, when the product shares its stock.
     pub shared_with: Option<String>,
 }
@@ -158,19 +164,19 @@ impl StockChange {
     /// One line for the dialog, e.g. "Added 12. Stock is now 40." or
     /// "Removed 10. Stock is now -7 (oversold by 7)."
     pub fn message(&self) -> String {
-        if self.applied == 0 {
+        if self.applied == 0.0 {
             return "Nothing changed.".into();
         }
         let shared = self.shared_with.as_ref().map(|g| format!(" (shared with {g})")).unwrap_or_default();
-        let verb = if self.applied > 0 { "Added" } else { "Removed" };
-        let over = if self.after < 0 { format!(" (oversold by {})", -self.after) } else { String::new() };
-        format!("{verb} {}. Stock is now {}{over}{shared}.", self.applied.abs(), self.after)
+        let verb = if self.applied > 0.0 { "Added" } else { "Removed" };
+        let over = if self.after < 0.0 { format!(" (oversold by {})", fmt_qty(-self.after)) } else { String::new() };
+        format!("{verb} {}. Stock is now {}{over}{shared}.", fmt_qty(self.applied.abs()), fmt_qty(self.after))
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HistoryRow {
-    pub change: i64,
+    pub change: f64,
     pub reason: String,
     /// The user id that made the change, if known.
     pub by: Option<i64>,
@@ -178,7 +184,7 @@ pub struct HistoryRow {
     pub at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct History {
     pub title: String,
     pub rows: Vec<HistoryRow>,
@@ -195,8 +201,8 @@ pub trait StockRepository: Send + Sync {
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError>;
     /// Adds (`delta` > 0) or removes (`delta` < 0) stock of a product, or of its variant group's pool
     /// when it is a member. Stock may go below 0 (oversold); the history records the change.
-    fn adjust_product(&self, product_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
-    fn adjust_pool(&self, group_id: i64, delta: i64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
+    fn adjust_product(&self, product_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
+    fn adjust_pool(&self, group_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
     /// Newest first. For a variant-group member this is the group's history.
     fn product_history(&self, product_id: i64, limit: u32) -> Result<History, StorageError>;
     fn pool_history(&self, group_id: i64, limit: u32) -> Result<History, StorageError>;
@@ -218,10 +224,10 @@ impl<T: StockRepository + ?Sized> StockRepository for std::sync::Arc<T> {
     fn pool_of(&self, id: i64) -> Result<Option<PoolRow>, StorageError> {
         (**self).pool_of(id)
     }
-    fn adjust_product(&self, id: i64, d: i64, r: &str, u: Option<i64>) -> Result<StockChange, ProductError> {
+    fn adjust_product(&self, id: i64, d: f64, r: &str, u: Option<i64>) -> Result<StockChange, ProductError> {
         (**self).adjust_product(id, d, r, u)
     }
-    fn adjust_pool(&self, id: i64, d: i64, r: &str, u: Option<i64>) -> Result<StockChange, ProductError> {
+    fn adjust_pool(&self, id: i64, d: f64, r: &str, u: Option<i64>) -> Result<StockChange, ProductError> {
         (**self).adjust_pool(id, d, r, u)
     }
     fn product_history(&self, id: i64, l: u32) -> Result<History, StorageError> {
@@ -238,11 +244,11 @@ mod tests {
 
     #[test]
     fn levels() {
-        assert_eq!(StockLevel::of(0, 5), StockLevel::Out);
-        assert_eq!(StockLevel::of(-3, 5), StockLevel::Out);
-        assert_eq!(StockLevel::of(1, 5), StockLevel::Low);
-        assert_eq!(StockLevel::of(5, 5), StockLevel::Low);
-        assert_eq!(StockLevel::of(6, 5), StockLevel::Ok);
+        assert_eq!(StockLevel::of(0.0, 5), StockLevel::Out);
+        assert_eq!(StockLevel::of(-3.0, 5), StockLevel::Out);
+        assert_eq!(StockLevel::of(1.0, 5), StockLevel::Low);
+        assert_eq!(StockLevel::of(5.0, 5), StockLevel::Low);
+        assert_eq!(StockLevel::of(6.0, 5), StockLevel::Ok);
         assert_eq!([StockLevel::Ok.code(), StockLevel::Low.code(), StockLevel::Out.code()], [0, 1, 2]);
     }
 
@@ -258,24 +264,34 @@ mod tests {
     #[test]
     fn change_messages() {
         let c = |before, after, applied| StockChange { before, after, applied, shared_with: None };
-        assert_eq!(c(28, 40, 12).message(), "Added 12. Stock is now 40.");
-        assert_eq!(c(40, 30, -10).message(), "Removed 10. Stock is now 30.");
-        assert_eq!(c(3, 0, -3).message(), "Removed 3. Stock is now 0.");
-        assert_eq!(c(3, -7, -10).message(), "Removed 10. Stock is now -7 (oversold by 7).");
-        assert_eq!(c(0, 0, 0).message(), "Nothing changed.");
-        let shared = StockChange { before: 10, after: 22, applied: 12, shared_with: Some("CHIPS".into()) };
+        assert_eq!(c(28.0, 40.0, 12.0).message(), "Added 12. Stock is now 40.");
+        assert_eq!(c(40.0, 30.0, -10.0).message(), "Removed 10. Stock is now 30.");
+        assert_eq!(c(3.0, 0.0, -3.0).message(), "Removed 3. Stock is now 0.");
+        assert_eq!(c(3.0, -7.0, -10.0).message(), "Removed 10. Stock is now -7 (oversold by 7).");
+        assert_eq!(c(0.0, 0.0, 0.0).message(), "Nothing changed.");
+        assert_eq!(c(1.0, 3.5, 2.5).message(), "Added 2.5. Stock is now 3.5.");
+        assert_eq!(c(0.7, 0.0, -0.7).message(), "Removed 0.7. Stock is now 0.");
+        assert_eq!(c(1.0, -0.5, -1.5).message(), "Removed 1.5. Stock is now -0.5 (oversold by 0.5).");
+        let shared = StockChange { before: 10.0, after: 22.0, applied: 12.0, shared_with: Some("CHIPS".into()) };
         assert_eq!(shared.message(), "Added 12. Stock is now 22 (shared with CHIPS).");
     }
 
     #[test]
     fn stock_as_the_lists_show_it() {
-        assert_eq!(stock_text(40, 5), "40");
-        assert_eq!(stock_text(6, 5), "6");
-        assert_eq!(stock_text(5, 5), "5 \u{26a0}");
-        assert_eq!(stock_text(1, 5), "1 \u{26a0}");
-        assert_eq!(stock_text(0, 5), "Out");
-        assert_eq!(stock_text(-3, 5), "-3 Over");
-        assert_eq!((stock_words(12).as_str(), stock_words(0).as_str(), stock_words(-3).as_str()), ("12", "0", "-3 (oversold)"));
+        assert_eq!(stock_text(40.0, 5), "40");
+        assert_eq!(stock_text(6.0, 5), "6");
+        assert_eq!(stock_text(5.0, 5), "5 \u{26a0}");
+        assert_eq!(stock_text(1.0, 5), "1 \u{26a0}");
+        assert_eq!(stock_text(0.0, 5), "Out");
+        assert_eq!(stock_text(-3.0, 5), "-3 Over");
+        // decimals read the way people write them, and a fraction is still "low" (never "Out")
+        assert_eq!(stock_text(3.5, 5), "3.5 \u{26a0}");
+        assert_eq!(stock_text(0.5, 5), "0.5 \u{26a0}");
+        assert_eq!(stock_text(7.25, 5), "7.25");
+        assert_eq!(stock_text(-0.5, 5), "-0.5 Over");
+        assert_eq!(stock_text(0.1 + 0.2 + 5.7, 5), "6", "float noise never shows");
+        assert_eq!(stock_words(-0.5), "-0.5 (oversold)");
+        assert_eq!((stock_words(12.0).as_str(), stock_words(0.0).as_str(), stock_words(-3.0).as_str()), ("12", "0", "-3 (oversold)"));
     }
 
     #[test]

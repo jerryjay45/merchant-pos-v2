@@ -1,0 +1,236 @@
+// New / Edit form of an alias or variant group (Inventory > Item Groups): name, cost, markup group,
+// the calculated price, two discount slots, and a searchable list of products to tick in and out.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, Select, AmberButton, OutlineButton } from "widgets.slint";
+
+export struct GroupFormRow {
+    ticked: bool,
+    text: string,
+    stock: string,
+    now-in: string,
+}
+
+component Labeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    Text { text: root.label; color: Theme.label; font-size: 12px; font-weight: 600; }
+    @children
+}
+
+// One discount slot: None / saved levels / Custom…, and "N for P % off" when Custom is chosen.
+component SlotEditor inherits Labeled {
+    in property <[string]> options;
+    in-out property <int> index;
+    in-out property <string> qty;
+    in-out property <string> pct;
+    callback changed();
+    Select {
+        options: root.options;
+        index <=> root.index;
+        selected(i) => { root.changed(); }
+    }
+    if root.index == root.options.length - 1 : HorizontalLayout {
+        spacing: 8px;
+        Field { width: 110px; text <=> root.qty; placeholder: "3 for"; edited(t) => { root.changed(); } }
+        Field { horizontal-stretch: 1; text <=> root.pct; placeholder: "% off, like 4"; edited(t) => { root.changed(); } }
+    }
+}
+
+export component GroupForm inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in-out property <string> name;
+    in-out property <string> cost;
+    in property <[string]> markup-options;
+    in-out property <int> markup-index;
+    in property <string> price;
+    in property <string> price-hint;
+    in property <[string]> discount-options;
+    in-out property <int> d1-index;
+    in-out property <string> d1-qty;
+    in-out property <string> d1-pct;
+    in-out property <int> d2-index;
+    in-out property <string> d2-qty;
+    in-out property <string> d2-pct;
+    in-out property <string> search;
+    in property <[GroupFormRow]> rows;
+    in property <string> count;
+    in property <string> error-text;
+
+    /// Cost, markup or a discount changed: the window recalculates the price.
+    callback changed();
+    callback search-changed();
+    callback toggle(int, bool);
+    callback save();
+    callback cancel();
+
+    background: #00000066;
+    TouchArea { }   // swallow clicks on the page underneath
+
+    init => { name-field.focus-input(); }
+
+    Rectangle {
+        width: min(840px, parent.width - 40px);
+        height: min(720px, parent.height - 30px);
+        background: white;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        Rectangle {
+            y: 0px;
+            height: 48px;
+            background: Theme.dark;
+            Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+            Text { x: 20px; text: root.title; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+        }
+
+        VerticalLayout {
+            x: 0px;
+            y: 48px;
+            width: parent.width;
+            height: parent.height - 48px;
+            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 10px;
+
+            Text { text: root.hint; color: Theme.label; font-size: 12px; wrap: word-wrap; }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Labeled {
+                    horizontal-stretch: 3;
+                    label: "Group name";
+                    name-field := Field {
+                        text <=> root.name;
+                        placeholder: "Name…";
+                        force-upper: true;
+                        accepted => { cost-field.focus-input(); }
+                    }
+                }
+                Labeled {
+                    width: 120px;
+                    label: "Cost";
+                    cost-field := Field {
+                        text <=> root.cost;
+                        placeholder: "0.0000";
+                        edited(t) => { root.changed(); }
+                    }
+                }
+                Labeled {
+                    horizontal-stretch: 2;
+                    label: "Markup group";
+                    Select {
+                        options: root.markup-options;
+                        index <=> root.markup-index;
+                        selected(i) => { root.changed(); }
+                    }
+                }
+                Labeled {
+                    width: 120px;
+                    label: "Price (calculated)";
+                    Field { text: root.price; active: false; }
+                }
+            }
+            Text { text: root.price-hint; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                SlotEditor {
+                    horizontal-stretch: 1;
+                    label: "Discount 1";
+                    options: root.discount-options;
+                    index <=> root.d1-index;
+                    qty <=> root.d1-qty;
+                    pct <=> root.d1-pct;
+                    changed => { root.changed(); }
+                }
+                SlotEditor {
+                    horizontal-stretch: 1;
+                    label: "Discount 2";
+                    options: root.discount-options;
+                    index <=> root.d2-index;
+                    qty <=> root.d2-qty;
+                    pct <=> root.d2-pct;
+                    changed => { root.changed(); }
+                }
+            }
+
+            Text { text: "Products in this group"; color: Theme.label; font-size: 12px; font-weight: 600; }
+            Field {
+                text <=> root.search;
+                placeholder: "Search products by name or barcode, then tick the ones in the group…";
+                edited(t) => { root.search-changed(); }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 120px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                clip: true;
+                VerticalLayout {
+                    Rectangle {
+                        height: 30px;
+                        background: Theme.dark;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            Text { width: 70px; text: "In group"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: "Product"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                            Text { width: 70px; text: "Stock"; color: Theme.accent; font-size: 11px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { width: 200px; text: "Now in"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        }
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for r[i] in root.rows : Rectangle {
+                            height: 32px;
+                            background: r.ticked ? #FFF6DE : (touch.has-hover ? #FBF8F0 : white);
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 70px;
+                                    Rectangle {
+                                        x: 0px;
+                                        width: 18px;
+                                        height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        border-width: 1.5px;
+                                        border-color: r.ticked ? Theme.accent : Theme.border;
+                                        background: r.ticked ? Theme.accent : white;
+                                        if r.ticked : Text { text: "✓"; color: white; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                }
+                                Text { horizontal-stretch: 1; text: r.text; color: Theme.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 70px; text: r.stock; color: r.stock.starts-with("-") ? Theme.red : Theme.label; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 200px; text: r.now-in; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                            }
+                            touch := TouchArea { clicked => { root.toggle(i, !r.ticked); } }
+                        }
+                    }
+                }
+            }
+
+            Text { text: root.count; color: Theme.muted; font-size: 11px; }
+            if root.error-text != "" : Text { text: root.error-text; color: Theme.red; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle { horizontal-stretch: 1; }
+                OutlineButton { width: 100px; text: "Cancel"; clicked => { root.cancel(); } }
+                AmberButton { width: 130px; height: 40px; text: "Save group"; clicked => { root.save(); } }
+            }
+        }
+    }
+}

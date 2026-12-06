@@ -2,6 +2,7 @@
 //! argument of Python's `save_product`; the rules are in docs/packaging.md).
 
 use pos_core::{
+    quantity::clean_qty,
     case_pricing::{price_case_f, price_single_f, CaseLink, CaseSetting, Master, PriceMode, SingleMode},
     money::to_cents,
     packaging::{JoinGroup, JoinPreview, NewCase, PackInfo, PackProduct, PackRole, Packaging, PackagingOutcome},
@@ -25,7 +26,7 @@ struct Raw {
     name: String,
     cost: f64,
     price: f64,
-    stock: i64,
+    stock: f64,
     group_id: Option<i64>,
     gct: i64,
     is_case: bool,
@@ -47,7 +48,7 @@ fn raw(conn: &Connection, id: i64) -> Result<Option<Raw>, StorageError> {
                 name: r.get(1)?,
                 cost: r.get(2)?,
                 price: r.get(3)?,
-                stock: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                stock: r.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
                 group_id: r.get(5)?,
                 gct: r.get(6)?,
                 is_case: r.get::<_, i64>(7)? != 0,
@@ -174,7 +175,7 @@ fn mode_columns(mode: PriceMode) -> (Option<&'static str>, Option<f64>) {
     }
 }
 
-fn log_adjustment(conn: &Connection, product: Option<i64>, group: Option<i64>, change: i64, reason: &str) -> Result<(), StorageError> {
+fn log_adjustment(conn: &Connection, product: Option<i64>, group: Option<i64>, change: f64, reason: &str) -> Result<(), StorageError> {
     conn.execute(
         "INSERT INTO stock_adjustments (product_id, variant_group_id, qty_change, reason) VALUES (?1, ?2, ?3, ?4)",
         params![product, group, change, reason],
@@ -280,7 +281,7 @@ pub(crate) fn save(db: &ProductsDb, id: Option<i64>, p: &ProductWrite, packaging
             if s.mode == SingleMode::Manual {
                 price = typed;
             }
-            let moved = before.as_ref().map_or(0, |b| b.stock * i64::from(s.units));
+            let moved = before.as_ref().map_or(0.0, |b| clean_qty(b.stock * f64::from(s.units)));
             let barcode = pos_core::packaging::clean_code(&s.barcode);
             tx.execute(
                 "INSERT INTO products (barcode, name, cost, selling_price, group_id, gct_applicable, stock) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -289,7 +290,7 @@ pub(crate) fn save(db: &ProductsDb, id: Option<i64>, p: &ProductWrite, packaging
             .map_err(|e| write_error(e, &barcode))?;
             let single_id = tx.last_insert_rowid();
             tx.execute("UPDATE products SET case_product_id = ?1, stock = 0 WHERE id = ?2", params![single_id, pid]).map_err(storage)?;
-            if let Some(b) = before.as_ref().filter(|b| b.stock != 0) {
+            if let Some(b) = before.as_ref().filter(|b| b.stock != 0.0) {
                 out.moved_stock = moved;
                 log_adjustment(&tx, Some(pid), None, -b.stock, "Converted to a case")?;
                 log_adjustment(&tx, Some(single_id), None, moved, "Cut from the case")?;
@@ -372,7 +373,7 @@ struct JoinCheck {
     group_name: String,
     group_cost: f64,
     group_price: f64,
-    group_stock: i64,
+    group_stock: f64,
 }
 
 fn check_join(conn: &Connection, before: Option<&Raw>, group: (GroupKind, i64), j: &JoinGroup) -> Result<JoinCheck, ProductError> {
@@ -392,8 +393,8 @@ fn check_join(conn: &Connection, before: Option<&Raw>, group: (GroupKind, i64), 
         GroupKind::Variant => "SELECT name, cost, selling_price, stock FROM variant_groups WHERE id = ?1",
         GroupKind::Alias => "SELECT name, cost, selling_price, 0 FROM alias_groups WHERE id = ?1",
     };
-    let (group_name, group_cost, group_price, group_stock): (String, f64, f64, i64) = conn
-        .query_row(sql, [gid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0))))
+    let (group_name, group_cost, group_price, group_stock): (String, f64, f64, f64) = conn
+        .query_row(sql, [gid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<f64>>(3)?.unwrap_or(0.0))))
         .optional()
         .map_err(storage)?
         .ok_or_else(|| invalid("That group no longer exists."))?;
@@ -406,7 +407,7 @@ fn check_join(conn: &Connection, before: Option<&Raw>, group: (GroupKind, i64), 
 
 /// The single `pid` has just been put in its group: hand the case over to the group, move a
 /// variant group's stock, and re-price the case from the group. Returns the stock moved.
-fn apply_join(tx: &Transaction, pid: i64, c: &JoinCheck, j: &JoinGroup, pct: f64, out: &mut UpdateOutcome) -> Result<i64, ProductError> {
+fn apply_join(tx: &Transaction, pid: i64, c: &JoinCheck, j: &JoinGroup, pct: f64, out: &mut UpdateOutcome) -> Result<f64, ProductError> {
     let (mode, mode_pct) = mode_columns(j.mode);
     let typed = pos_core::round_money(dollars(j.price_cents));
     tx.execute(
@@ -419,10 +420,10 @@ fn apply_join(tx: &Transaction, pid: i64, c: &JoinCheck, j: &JoinGroup, pct: f64
     )
     .map_err(storage)?;
     let now = raw(tx, pid)?.ok_or(ProductError::NotFound)?;
-    let mut moved = 0;
-    if c.kind == GroupKind::Variant && now.stock != 0 {
+    let mut moved = 0.0;
+    if c.kind == GroupKind::Variant && now.stock != 0.0 {
         moved = now.stock;
-        tx.execute("UPDATE variant_groups SET stock = stock + ?1 WHERE id = ?2", params![moved, c.gid]).map_err(storage)?;
+        tx.execute("UPDATE variant_groups SET stock = ROUND(stock + ?1, 3) WHERE id = ?2", params![moved, c.gid]).map_err(storage)?;
         tx.execute("UPDATE products SET stock = 0 WHERE id = ?1", [pid]).map_err(storage)?;
         log_adjustment(tx, Some(pid), None, -moved, "Joined a variant group")?;
         log_adjustment(tx, None, Some(c.gid), moved, &format!("{} joined the group", now.name))?;
@@ -446,7 +447,7 @@ pub(crate) fn preview_join_group(conn: &Connection, single_id: i64, group: (Grou
         price = pos_core::round_money(typed);
     }
     let before = before.expect("checked by check_join");
-    let moved = if c.kind == GroupKind::Variant { before.stock } else { 0 };
+    let moved = if c.kind == GroupKind::Variant { before.stock } else { 0.0 };
     Ok(JoinPreview {
         single: before.name,
         group: c.group_name,
@@ -459,13 +460,13 @@ pub(crate) fn preview_join_group(conn: &Connection, single_id: i64, group: (Grou
         new_price_cents: to_cents(price),
         moved_stock: moved,
         group_stock_before: c.group_stock,
-        group_stock_after: c.group_stock + moved,
+        group_stock_after: clean_qty(c.group_stock + moved),
     })
 }
 
 fn pack_product(conn: &Connection, id: i64) -> Result<Option<PackProduct>, StorageError> {
     let Some(d) = get_detail(conn, id).map_err(storage)? else { return Ok(None) };
-    let stock = raw(conn, id)?.map_or(0, |r| r.stock);
+    let stock = raw(conn, id)?.map_or(0.0, |r| r.stock);
     Ok(Some(PackProduct { id: d.id, name: d.name, barcode: d.barcode, cost_cents: d.cost_cents, price_cents: d.price_cents, stock, case: d.case }))
 }
 
