@@ -201,6 +201,8 @@ pub trait StockRepository: Send + Sync {
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError>;
     /// Adds (`delta` > 0) or removes (`delta` < 0) stock of a product, or of its variant group's pool
     /// when it is a member. Stock may go below 0 (oversold); the history records the change.
+    /// How many stock changes this user made (so a user with stock history is never deleted).
+    fn stock_changes_by(&self, user_id: i64) -> Result<u64, StorageError>;
     fn adjust_product(&self, product_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
     fn adjust_pool(&self, group_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError>;
     /// Newest first. For a variant-group member this is the group's history.
@@ -223,6 +225,9 @@ impl<T: StockRepository + ?Sized> StockRepository for std::sync::Arc<T> {
     }
     fn pool_of(&self, id: i64) -> Result<Option<PoolRow>, StorageError> {
         (**self).pool_of(id)
+    }
+    fn stock_changes_by(&self, user_id: i64) -> Result<u64, StorageError> {
+        (**self).stock_changes_by(user_id)
     }
     fn adjust_product(&self, id: i64, d: f64, r: &str, u: Option<i64>) -> Result<StockChange, ProductError> {
         (**self).adjust_product(id, d, r, u)

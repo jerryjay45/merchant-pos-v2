@@ -5,8 +5,8 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::{
-    delete_question, filter_users, is_only_active_manager, new_password_hash, Role, User, UserAdminRepository, UserEdit, UserForm,
-    ONLY_MANAGER_CANNOT_DELETE,
+    cannot_delete_message, delete_question, filter_users, is_only_active_manager, new_password_hash, Role, User, UserAdminRepository, UserEdit, UserForm,
+    ONLY_MANAGER_CANNOT_DELETE, StockRepository,
 };
 use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 
@@ -183,6 +183,14 @@ impl Env {
         let Some(u) = self.st.borrow().all.iter().find(|u| u.id == id).cloned() else { return };
         if is_only_active_manager(&*self.ctx.users, &u).unwrap_or(false) {
             return self.fail(win, ONLY_MANAGER_CANNOT_DELETE);
+        }
+        // an account with history is deactivated, never deleted: deleting would erase who did what
+        let mut history = self.ctx.users.history_of(id).unwrap_or_default();
+        if self.ctx.products.stock_changes_by(id).unwrap_or(0) > 0 {
+            history.push("stock changes".to_string());
+        }
+        if !history.is_empty() {
+            return self.fail(win, cannot_delete_message(&u.full_name, &history));
         }
         let env = self.clone();
         let name = win.global::<UsersState>().get_d_name().to_string();

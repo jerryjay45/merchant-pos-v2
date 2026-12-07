@@ -49,7 +49,7 @@ pub use setup_settings::{
     DEFAULT_QUICK_AMOUNTS, THEMES,
 };
 pub use user_admin::{
-    delete_question, filter_users, is_only_active_manager, UserAdminRepository, UserEdit, UserForm, ONLY_MANAGER_CANNOT_DELETE,
+    cannot_delete_message, delete_question, filter_users, is_only_active_manager, UserAdminRepository, UserEdit, UserForm, ONLY_MANAGER_CANNOT_DELETE,
 };
 pub use quantity::{cases_and_loose, clean_qty, fmt_qty, parse_decimal_qty, QTY_DECIMALS};
 pub use pack_form::{case_preview, ean13_check_digit, format_cost, free_in_store_barcode, in_store_barcode, join_question, single_preview};

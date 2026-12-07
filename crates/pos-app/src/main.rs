@@ -1080,6 +1080,24 @@ mod ui_tests {
         u.invoke_cancel();
         assert_eq!(ctx.users.get_user(omar).unwrap().unwrap().role, Role::Manager);
 
+        // an account with history can't be deleted (that would erase who did what): it says so and
+        // points at Active instead. Here Bob has changed some stock.
+        {
+            use pos_core::{ProductRepository, StockRepository};
+            let product = ctx.products.add(&pw("P1", "TEST ITEM", 100, 150), 0.10).unwrap();
+            ctx.products.adjust_product(product, 5.0, "Restock", Some(bob.user.id)).unwrap();
+        }
+        u.invoke_edit(names(&u).iter().position(|n| n == "BOB LEE").unwrap() as i32);
+        assert!(u.get_d_can_delete());
+        u.invoke_delete_user();
+        assert_eq!(win.get_confirm_title().to_string(), "", "no confirmation is offered");
+        assert!(u.get_d_error().starts_with("BOB LEE has stock changes on record, so the account can't be deleted"), "{}", u.get_d_error());
+        assert!(u.get_d_error().contains("Untick Active"));
+        assert!(ctx.users.get_user(bob.user.id).unwrap().is_some());
+        u.set_d_active(false); // the way out: deactivate (he can no longer log in, history stays)
+        u.invoke_save();
+        assert!(!ctx.users.get_user(bob.user.id).unwrap().unwrap().is_active);
+
         // delete asks first
         u.invoke_edit(names(&u).iter().position(|n| n == "JANE Q SMITH").unwrap() as i32);
         u.invoke_delete_user();

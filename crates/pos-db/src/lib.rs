@@ -65,6 +65,11 @@ pub struct UsersDb {
 }
 
 impl UsersDb {
+    #[cfg(test)]
+    pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
+        f(&self.conn.lock().unwrap())
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         Self::init(Connection::open(path).map_err(storage)?)
     }
@@ -227,10 +232,60 @@ impl pos_core::UserAdminRepository for UsersDb {
         .map_err(storage)
     }
 
+    fn history_of(&self, id: i64) -> Result<Vec<String>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        history_in(&conn, id)
+    }
+
     fn delete_user(&self, id: i64) -> Result<bool, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
+        let history = history_in(&conn, id)?;
+        if !history.is_empty() {
+            let name: String = conn.query_row("SELECT full_name FROM users WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(storage)?.unwrap_or_default();
+            return Err(StorageError(pos_core::cannot_delete_message(&name, &history)));
+        }
         conn.execute("DELETE FROM users WHERE id = ?1", [id]).map(|n| n > 0).map_err(storage)
     }
+}
+
+/// Everything in the users database that points at this account. Found from the schema (every
+/// foreign key to `users`), so the cash-log, paid-out and drawer tables the Python app adds are
+/// covered without naming them here.
+fn history_in(conn: &Connection, id: i64) -> Result<Vec<String>, StorageError> {
+    let tables: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map_err(storage)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(storage)?.collect::<Result<Vec<String>, _>>().map_err(storage)?;
+        rows
+    };
+    let mut found: Vec<String> = Vec::new();
+    for table in tables.iter().filter(|t| t.as_str() != "users") {
+        let columns: Vec<String> = {
+            let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list(\"{table}\")")).map_err(storage)?;
+            // columns: id, seq, table, from, to, on_update, on_delete, match
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)?;
+            rows.into_iter().filter(|(to, _)| to == "users").map(|(_, from)| from).collect()
+        };
+        for col in columns {
+            let used: Option<i64> = conn.query_row(&format!("SELECT 1 FROM \"{table}\" WHERE \"{col}\" = ?1 LIMIT 1"), [id], |r| r.get(0)).optional().map_err(storage)?;
+            if used.is_some() {
+                let label = match table.as_str() {
+                    "sessions" => "cashier sessions".to_string(),
+                    "session_cash_log" => "cash float and count changes".to_string(),
+                    "session_paid_outs" => "paid-outs and safe drops".to_string(),
+                    "drawer_opens" => "no-sale drawer opens".to_string(),
+                    other => other.replace('_', " "),
+                };
+                if !found.contains(&label) {
+                    found.push(label);
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// A taken username is the one mistake a person can make here, so say it plainly.
@@ -514,6 +569,43 @@ mod tests {
         assert!(db.delete_user(s).unwrap());
         assert!(!db.delete_user(s).unwrap());
         assert!(db.get_user(s).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_account_with_history_is_never_deleted_because_that_would_erase_who_did_what() {
+        use pos_core::{Role, UserAdminRepository};
+        let db = UsersDb::open_in_memory().unwrap();
+        let sup = db.add_user("sue supervisor", "sue", "H", Role::Supervisor, true).unwrap();
+        let cashier = db.add_user("cara cashier", "cara", "H", Role::Cashier, true).unwrap();
+        let idle = db.add_user("never used", "idle", "H", Role::Cashier, true).unwrap();
+        db.with_conn(|c| {
+            // the Python app's extra tables (they are not created by the Rust app yet)
+            c.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_paid_outs (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                     amount REAL, recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL);
+                 CREATE TABLE IF NOT EXISTS drawer_opens (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                     authorised_by INTEGER REFERENCES users(id) ON DELETE SET NULL);",
+            )
+            .unwrap();
+            c.execute("INSERT INTO sessions (user_id, opened_by, closed_by, status, total_sales) VALUES (?1, ?2, ?2, 'closed', 1250.0)", [cashier, sup]).unwrap();
+            c.execute("INSERT INTO session_paid_outs (session_id, amount, recorded_by) VALUES (1, 20.0, ?1)", [sup]).unwrap();
+            c.execute("INSERT INTO drawer_opens (user_id, authorised_by) VALUES (?1, ?2)", [cashier, sup]).unwrap();
+        });
+        // what each account has on record
+        assert_eq!(db.history_of(cashier).unwrap(), ["cashier sessions", "no-sale drawer opens"]);
+        assert_eq!(db.history_of(sup).unwrap(), ["cashier sessions", "paid-outs and safe drops", "no-sale drawer opens"]);
+        assert!(db.history_of(idle).unwrap().is_empty());
+        // both are refused, in words, and nothing changes
+        let e = db.delete_user(cashier).unwrap_err().to_string();
+        assert!(e.starts_with("CARA CASHIER has cashier sessions, no-sale drawer opens on record") && e.contains("Untick Active"), "{e}");
+        assert!(db.delete_user(sup).is_err());
+        assert_eq!(db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap()), 1);
+        let by: (i64, Option<i64>) = db.with_conn(|c| c.query_row("SELECT user_id, opened_by FROM sessions", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap());
+        assert_eq!(by, (cashier, Some(sup)), "who opened it is still known");
+        // deactivating is the way out, and an account nobody ever used can still be deleted
+        let off = pos_core::UserEdit { full_name: "CARA CASHIER".into(), username: "CARA".into(), password_hash: None, role: Role::Cashier, is_active: false };
+        assert!(db.update_user(cashier, &off).unwrap());
+        assert!(db.delete_user(idle).unwrap());
     }
 
     #[test]

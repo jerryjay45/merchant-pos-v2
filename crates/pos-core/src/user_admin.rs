@@ -65,7 +65,11 @@ pub trait UserAdminRepository: Send + Sync {
     fn update_user(&self, id: i64, edit: &UserEdit) -> Result<bool, StorageError>;
     /// Active manager accounts, optionally leaving one out.
     fn count_active_managers(&self, exclude_id: Option<i64>) -> Result<u64, StorageError>;
-    /// Deletes the account. Its sessions go with it (the schema cascades); sales are kept elsewhere.
+    /// What this account has on record in the users database, in words ("cashier sessions", ...):
+    /// everything that points at it. Empty for an account nobody ever did anything with.
+    fn history_of(&self, id: i64) -> Result<Vec<String>, StorageError>;
+    /// Deletes an account that has no history. One that has is refused (see `cannot_delete_message`):
+    /// the schema would otherwise erase its sessions and blank who opened, closed or authorised others.
     fn delete_user(&self, id: i64) -> Result<bool, StorageError>;
 }
 
@@ -84,6 +88,9 @@ impl<T: UserAdminRepository + ?Sized> UserAdminRepository for Arc<T> {
     }
     fn count_active_managers(&self, exclude_id: Option<i64>) -> Result<u64, StorageError> {
         (**self).count_active_managers(exclude_id)
+    }
+    fn history_of(&self, id: i64) -> Result<Vec<String>, StorageError> {
+        (**self).history_of(id)
     }
     fn delete_user(&self, id: i64) -> Result<bool, StorageError> {
         (**self).delete_user(id)
@@ -107,6 +114,16 @@ pub fn filter_users<'a>(users: &'a [User], search: &str, role: Option<Role>) -> 
 
 pub fn delete_question(full_name: &str) -> String {
     format!("Delete '{}'?\n\nTransaction history will not be affected.", full_name.trim())
+}
+
+/// Why an account with history is not deleted, and what to do instead.
+pub fn cannot_delete_message(full_name: &str, history: &[String]) -> String {
+    format!(
+        "{} has {} on record, so the account can't be deleted: that would erase who did what. \
+         Untick Active and save instead. The account can no longer log in, and everything stays on record.",
+        full_name.trim(),
+        history.join(", ")
+    )
 }
 
 pub const ONLY_MANAGER_CANNOT_DELETE: &str = "This is the only active manager account.";
@@ -147,5 +164,9 @@ mod tests {
         assert_eq!(filter_users(&users, "smith", Some(Role::Supervisor)).iter().map(|u| u.id).collect::<Vec<_>>(), [3]);
         assert!(filter_users(&users, "nobody", None).is_empty());
         assert_eq!(delete_question(" JANE "), "Delete 'JANE'?\n\nTransaction history will not be affected.");
+        assert_eq!(
+            cannot_delete_message(" JANE ", &["cashier sessions".to_string(), "stock changes".to_string()]),
+            "JANE has cashier sessions, stock changes on record, so the account can't be deleted: that would erase who did what. Untick Active and save instead. The account can no longer log in, and everything stays on record."
+        );
     }
 }
