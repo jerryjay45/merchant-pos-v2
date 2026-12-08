@@ -68,8 +68,9 @@ pub trait UserAdminRepository: Send + Sync {
     /// What this account has on record in the users database, in words ("cashier sessions", ...):
     /// everything that points at it. Empty for an account nobody ever did anything with.
     fn history_of(&self, id: i64) -> Result<Vec<String>, StorageError>;
-    /// Deletes an account that has no history. One that has is refused (see `cannot_delete_message`):
-    /// the schema would otherwise erase its sessions and blank who opened, closed or authorised others.
+    /// "Deletes" the account: it is archived, never removed. The row stays (so its sessions, cash
+    /// logs and the names in every history keep working, and the archive tool can still read it),
+    /// but it leaves the list, can never log in again, and its username is released for reuse.
     fn delete_user(&self, id: i64) -> Result<bool, StorageError>;
 }
 
@@ -112,18 +113,18 @@ pub fn filter_users<'a>(users: &'a [User], search: &str, role: Option<Role>) -> 
         .collect()
 }
 
-pub fn delete_question(full_name: &str) -> String {
-    format!("Delete '{}'?\n\nTransaction history will not be affected.", full_name.trim())
-}
-
-/// Why an account with history is not deleted, and what to do instead.
-pub fn cannot_delete_message(full_name: &str, history: &[String]) -> String {
-    format!(
-        "{} has {} on record, so the account can't be deleted: that would erase who did what. \
-         Untick Active and save instead. The account can no longer log in, and everything stays on record.",
-        full_name.trim(),
-        history.join(", ")
-    )
+/// What Delete does, said before it does it. `kept` is what the account has on record.
+pub fn delete_question(full_name: &str, kept: &[String]) -> String {
+    let mut s = format!(
+        "Delete '{}'?\n\nThe account leaves the list and can no longer log in. Its username can be used again.",
+        full_name.trim()
+    );
+    if kept.is_empty() {
+        s.push_str("\n\nTransaction history will not be affected.");
+    } else {
+        s.push_str(&format!("\n\nIts history stays on record and can still be read: {}.", kept.join(", ")));
+    }
+    s
 }
 
 pub const ONLY_MANAGER_CANNOT_DELETE: &str = "This is the only active manager account.";
@@ -163,10 +164,13 @@ mod tests {
         assert_eq!(filter_users(&users, " OBR ", None).iter().map(|u| u.id).collect::<Vec<_>>(), [2]);
         assert_eq!(filter_users(&users, "smith", Some(Role::Supervisor)).iter().map(|u| u.id).collect::<Vec<_>>(), [3]);
         assert!(filter_users(&users, "nobody", None).is_empty());
-        assert_eq!(delete_question(" JANE "), "Delete 'JANE'?\n\nTransaction history will not be affected.");
         assert_eq!(
-            cannot_delete_message(" JANE ", &["cashier sessions".to_string(), "stock changes".to_string()]),
-            "JANE has cashier sessions, stock changes on record, so the account can't be deleted: that would erase who did what. Untick Active and save instead. The account can no longer log in, and everything stays on record."
+            delete_question(" JANE ", &[]),
+            "Delete 'JANE'?\n\nThe account leaves the list and can no longer log in. Its username can be used again.\n\nTransaction history will not be affected."
+        );
+        assert_eq!(
+            delete_question("JANE", &["cashier sessions".to_string(), "stock changes".to_string()]),
+            "Delete 'JANE'?\n\nThe account leaves the list and can no longer log in. Its username can be used again.\n\nIts history stays on record and can still be read: cashier sessions, stock changes."
         );
     }
 }

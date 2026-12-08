@@ -997,7 +997,7 @@ mod ui_tests {
     }
 
     fn setup_users_list_add_edit_protect_the_last_manager_and_delete() {
-        use pos_core::{verify_password, Role, UserAdminRepository, UserEdit, UserRepository};
+        use pos_core::{verify_password, Role, StockRepository, UserAdminRepository, UserEdit, UserRepository};
         use slint::{ComponentHandle, Model};
         let (win, ctx, _) = manager_window(); // the logged-in manager is user id 1
         let omar = ctx.users.add_user("omar brown", "obrown", "HASH-OMAR", Role::Manager, true).unwrap();
@@ -1080,29 +1080,48 @@ mod ui_tests {
         u.invoke_cancel();
         assert_eq!(ctx.users.get_user(omar).unwrap().unwrap().role, Role::Manager);
 
-        // an account with history can't be deleted (that would erase who did what): it says so and
-        // points at Active instead. Here Bob has changed some stock.
+        // "Delete" archives: the dialog says what stays on record, the account leaves the list and
+        // can't log in, its history still reads, and its username can be used again. Bob has
+        // changed some stock, so that is named.
+        let bob_id = bob.user.id;
         {
             use pos_core::{ProductRepository, StockRepository};
             let product = ctx.products.add(&pw("P1", "TEST ITEM", 100, 150), 0.10).unwrap();
-            ctx.products.adjust_product(product, 5.0, "Restock", Some(bob.user.id)).unwrap();
+            ctx.products.adjust_product(product, 5.0, "Restock", Some(bob_id)).unwrap();
         }
         u.invoke_edit(names(&u).iter().position(|n| n == "BOB LEE").unwrap() as i32);
         assert!(u.get_d_can_delete());
         u.invoke_delete_user();
-        assert_eq!(win.get_confirm_title().to_string(), "", "no confirmation is offered");
-        assert!(u.get_d_error().starts_with("BOB LEE has stock changes on record, so the account can't be deleted"), "{}", u.get_d_error());
-        assert!(u.get_d_error().contains("Untick Active"));
-        assert!(ctx.users.get_user(bob.user.id).unwrap().is_some());
-        u.set_d_active(false); // the way out: deactivate (he can no longer log in, history stays)
+        assert_eq!(win.get_confirm_title().to_string(), "Delete User");
+        assert!(win.get_confirm_message().contains("Its history stays on record and can still be read: stock changes."), "{}", win.get_confirm_message());
+        assert!(win.get_confirm_message().contains("Its username can be used again."));
+        win.invoke_confirmed();
+        assert!(!u.get_dialog_open());
+        assert!(!names(&u).contains(&"BOB LEE".to_string()), "gone from the list");
+        assert!(ctx.users.get_user(bob_id).unwrap().is_none());
+        assert_eq!(ctx.users.full_names(&[bob_id]).unwrap(), [(bob_id, "BOB LEE".to_string())], "but his name still reads wherever his history shows it");
+        assert_eq!(ctx.products.stock_changes_by(bob_id).unwrap(), 1, "and his stock change is still on record");
+        // he cannot log in: the real username no longer finds him, and what is left of him has no password
+        assert!(ctx.users.find_by_username("bob").unwrap().is_none());
+        let left = ctx.users.find_by_username(&format!("BOB~{bob_id}")).unwrap().unwrap();
+        assert!(!left.user.is_active && left.password_hash.is_empty());
+        // the username is free again
+        u.invoke_add();
+        u.set_d_name("second bob".into());
+        u.set_d_username("bob".into());
+        u.set_d_password("pw".into());
         u.invoke_save();
-        assert!(!ctx.users.get_user(bob.user.id).unwrap().unwrap().is_active);
+        assert_eq!(u.get_d_error().to_string(), "");
+        assert!(names(&u).contains(&"SECOND BOB".to_string()));
 
         // delete asks first
         u.invoke_edit(names(&u).iter().position(|n| n == "JANE Q SMITH").unwrap() as i32);
         u.invoke_delete_user();
         assert_eq!(win.get_confirm_title().to_string(), "Delete User");
-        assert_eq!(win.get_confirm_message().to_string(), "Delete 'JANE Q SMITH'?\n\nTransaction history will not be affected.");
+        assert_eq!(
+            win.get_confirm_message().to_string(),
+            "Delete 'JANE Q SMITH'?\n\nThe account leaves the list and can no longer log in. Its username can be used again.\n\nTransaction history will not be affected."
+        );
         win.invoke_cancelled();
         assert!(ctx.users.get_user(jane).unwrap().is_some());
         u.invoke_delete_user();

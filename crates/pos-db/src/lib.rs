@@ -81,6 +81,15 @@ impl UsersDb {
     fn init(conn: Connection) -> Result<Self, StorageError> {
         configure(&conn)?;
         conn.execute_batch(USERS_SCHEMA).map_err(storage)?;
+        // "Deleted" accounts are archived, not removed. This column is the Rust app's own; the Python
+        // app and the archive tool simply do not know it (an archived account is also inactive).
+        let has_deleted_at = conn
+            .prepare("PRAGMA table_info(users)")
+            .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(1)).map(|rows| rows.filter_map(Result::ok).any(|n| n == "deleted_at")))
+            .map_err(storage)?;
+        if !has_deleted_at {
+            conn.execute("ALTER TABLE users ADD COLUMN deleted_at TEXT DEFAULT NULL", []).map_err(storage)?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -177,7 +186,7 @@ impl pos_core::UserAdminRepository for UsersDb {
     fn list_users(&self) -> Result<Vec<User>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         let mut stmt = conn
-            .prepare("SELECT id, full_name, username, role, is_active FROM users ORDER BY role, full_name COLLATE NOCASE")
+            .prepare("SELECT id, full_name, username, role, is_active FROM users WHERE deleted_at IS NULL ORDER BY role, full_name COLLATE NOCASE")
             .map_err(storage)?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)))
@@ -224,7 +233,7 @@ impl pos_core::UserAdminRepository for UsersDb {
     fn count_active_managers(&self, exclude_id: Option<i64>) -> Result<u64, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
         conn.query_row(
-            "SELECT COUNT(*) FROM users WHERE role = 'manager' AND is_active = 1 AND id != ?1",
+            "SELECT COUNT(*) FROM users WHERE role = 'manager' AND is_active = 1 AND deleted_at IS NULL AND id != ?1",
             [exclude_id.unwrap_or(-1)],
             |r| r.get::<_, i64>(0),
         )
@@ -239,12 +248,17 @@ impl pos_core::UserAdminRepository for UsersDb {
 
     fn delete_user(&self, id: i64) -> Result<bool, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
-        let history = history_in(&conn, id)?;
-        if !history.is_empty() {
-            let name: String = conn.query_row("SELECT full_name FROM users WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(storage)?.unwrap_or_default();
-            return Err(StorageError(pos_core::cannot_delete_message(&name, &history)));
-        }
-        conn.execute("DELETE FROM users WHERE id = ?1", [id]).map(|n| n > 0).map_err(storage)
+        // Archive, never remove: removing would cascade away the account's sessions and blank who
+        // opened, closed or authorised others. The username gets the id appended so it can be used
+        // again (it is unique), and the password is cleared so nobody can log in as it.
+        conn.execute(
+            "UPDATE users SET is_active = 0, password_hash = '', username = username || '~' || id,
+                              deleted_at = datetime('now', 'localtime'), updated_at = datetime('now', 'localtime')
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+        )
+        .map(|n| n > 0)
+        .map_err(storage)
     }
 }
 
@@ -572,40 +586,71 @@ mod tests {
     }
 
     #[test]
-    fn an_account_with_history_is_never_deleted_because_that_would_erase_who_did_what() {
-        use pos_core::{Role, UserAdminRepository};
+    fn deleting_an_account_archives_it_so_every_history_stays_readable() {
+        use pos_core::{Role, UserAdminRepository, UserRepository};
         let db = UsersDb::open_in_memory().unwrap();
         let sup = db.add_user("sue supervisor", "sue", "H", Role::Supervisor, true).unwrap();
-        let cashier = db.add_user("cara cashier", "cara", "H", Role::Cashier, true).unwrap();
-        let idle = db.add_user("never used", "idle", "H", Role::Cashier, true).unwrap();
+        let cashier = db.add_user("cara cashier", "cara", "HASH", Role::Cashier, true).unwrap();
         db.with_conn(|c| {
-            // the Python app's extra tables (they are not created by the Rust app yet)
+            // the Python app's extra tables (the Rust app does not create them yet)
             c.execute_batch(
                 "CREATE TABLE IF NOT EXISTS session_paid_outs (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                     amount REAL, recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL);
-                 CREATE TABLE IF NOT EXISTS drawer_opens (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                     authorised_by INTEGER REFERENCES users(id) ON DELETE SET NULL);",
+                     amount REAL, recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL);",
             )
             .unwrap();
             c.execute("INSERT INTO sessions (user_id, opened_by, closed_by, status, total_sales) VALUES (?1, ?2, ?2, 'closed', 1250.0)", [cashier, sup]).unwrap();
             c.execute("INSERT INTO session_paid_outs (session_id, amount, recorded_by) VALUES (1, 20.0, ?1)", [sup]).unwrap();
-            c.execute("INSERT INTO drawer_opens (user_id, authorised_by) VALUES (?1, ?2)", [cashier, sup]).unwrap();
         });
-        // what each account has on record
-        assert_eq!(db.history_of(cashier).unwrap(), ["cashier sessions", "no-sale drawer opens"]);
-        assert_eq!(db.history_of(sup).unwrap(), ["cashier sessions", "paid-outs and safe drops", "no-sale drawer opens"]);
-        assert!(db.history_of(idle).unwrap().is_empty());
-        // both are refused, in words, and nothing changes
-        let e = db.delete_user(cashier).unwrap_err().to_string();
-        assert!(e.starts_with("CARA CASHIER has cashier sessions, no-sale drawer opens on record") && e.contains("Untick Active"), "{e}");
-        assert!(db.delete_user(sup).is_err());
-        assert_eq!(db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap()), 1);
-        let by: (i64, Option<i64>) = db.with_conn(|c| c.query_row("SELECT user_id, opened_by FROM sessions", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap());
-        assert_eq!(by, (cashier, Some(sup)), "who opened it is still known");
-        // deactivating is the way out, and an account nobody ever used can still be deleted
-        let off = pos_core::UserEdit { full_name: "CARA CASHIER".into(), username: "CARA".into(), password_hash: None, role: Role::Cashier, is_active: false };
-        assert!(db.update_user(cashier, &off).unwrap());
-        assert!(db.delete_user(idle).unwrap());
+        assert_eq!(db.history_of(cashier).unwrap(), ["cashier sessions"]);
+        assert_eq!(db.history_of(sup).unwrap(), ["cashier sessions", "paid-outs and safe drops"]);
+
+        // delete the supervisor, then the cashier: nothing in the history changes
+        assert!(db.delete_user(sup).unwrap());
+        assert!(db.delete_user(cashier).unwrap());
+        assert!(!db.delete_user(cashier).unwrap(), "a second delete does nothing");
+        let rows: (i64, Option<i64>, Option<i64>, f64) = db.with_conn(|c| c.query_row("SELECT user_id, opened_by, closed_by, total_sales FROM sessions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap());
+        assert_eq!(rows, (cashier, Some(sup), Some(sup), 1250.0), "the session and who opened and closed it are all still there");
+        assert_eq!(db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM session_paid_outs", [], |r| r.get::<_, i64>(0)).unwrap()), 1);
+        // names stay readable wherever a history shows them
+        assert_eq!(pos_core::UserRepository::full_names(&db, &[sup, cashier]).unwrap(), [(sup, "SUE SUPERVISOR".to_string()), (cashier, "CARA CASHIER".to_string())]);
+        // gone from the list, not countable as a manager, and no way to log in
+        assert!(db.list_users().unwrap().is_empty());
+        assert!(db.get_user(cashier).unwrap().is_none());
+        let rec = db.find_by_username("CARA~2").unwrap().unwrap();
+        assert!(!rec.user.is_active && rec.password_hash.is_empty() && !pos_core::verify_password("HASH", &rec.password_hash));
+        assert!(db.find_by_username("cara").unwrap().is_none(), "the real username is free");
+        // so the username can be used again by someone new, who has none of the old history
+        let new = db.add_user("new cara", "cara", "H2", Role::Cashier, true).unwrap();
+        assert_ne!(new, cashier);
+        assert!(db.history_of(new).unwrap().is_empty());
+        assert_eq!(db.list_users().unwrap().len(), 1);
+        // an archived manager no longer counts as one
+        let m = db.add_user("m", "m", "H", Role::Manager, true).unwrap();
+        assert_eq!(db.count_active_managers(None).unwrap(), 1);
+        db.delete_user(m).unwrap();
+        assert_eq!(db.count_active_managers(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_existing_users_database_without_the_archive_column_is_upgraded_on_open() {
+        let dir = std::env::temp_dir().join(format!("posrs-users-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("users.db");
+        let _ = std::fs::remove_file(&path);
+        // a users.db as the Python app made it: no deleted_at
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(USERS_SCHEMA).unwrap();
+            c.execute("INSERT INTO users (full_name, username, password_hash, role) VALUES ('OLD', 'OLD', 'salt:hash', 'cashier')", []).unwrap();
+        }
+        let db = UsersDb::open(&path).unwrap();
+        use pos_core::UserAdminRepository;
+        assert_eq!(db.list_users().unwrap().len(), 1);
+        assert!(db.delete_user(1).unwrap());
+        assert!(db.list_users().unwrap().is_empty());
+        drop(db);
+        UsersDb::open(&path).unwrap(); // opening again does not try to add the column twice
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
