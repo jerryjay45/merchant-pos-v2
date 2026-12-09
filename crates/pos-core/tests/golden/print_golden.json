@@ -1,0 +1,5252 @@
+{
+ "validate": [
+  [
+   "receipt_paper_width_mm",
+   "76",
+   [
+    true,
+    "76",
+    ""
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   " 80 ",
+   [
+    true,
+    "80",
+    ""
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "29",
+   [
+    false,
+    "",
+    "29 is outside the allowed range 30–120"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "121",
+   [
+    false,
+    "",
+    "121 is outside the allowed range 30–120"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "abc",
+   [
+    false,
+    "",
+    "'abc' is not a number"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "",
+   [
+    false,
+    "",
+    "'' is not a number"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "57.9",
+   [
+    true,
+    "57",
+    ""
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "1e2",
+   [
+    true,
+    "100",
+    ""
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "nan",
+   [
+    false,
+    "",
+    "'nan' is not a number"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "-0.5",
+   [
+    false,
+    "",
+    "0 is outside the allowed range 30–120"
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "30",
+   [
+    true,
+    "30",
+    ""
+   ]
+  ],
+  [
+   "receipt_paper_width_mm",
+   "120",
+   [
+    true,
+    "120",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "  ",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "38",
+   [
+    true,
+    "38",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "15",
+   [
+    false,
+    "",
+    "15 is outside the allowed range 16–80"
+   ]
+  ],
+  [
+   "receipt_columns",
+   "81",
+   [
+    false,
+    "",
+    "81 is outside the allowed range 16–80"
+   ]
+  ],
+  [
+   "receipt_columns",
+   "16",
+   [
+    true,
+    "16",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "80",
+   [
+    true,
+    "80",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "40.9",
+   [
+    true,
+    "40",
+    ""
+   ]
+  ],
+  [
+   "receipt_columns",
+   "x",
+   [
+    false,
+    "",
+    "'x' is not a number"
+   ]
+  ],
+  [
+   "receipt_left_margin",
+   "0",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_left_margin",
+   "10",
+   [
+    true,
+    "10",
+    ""
+   ]
+  ],
+  [
+   "receipt_left_margin",
+   "11",
+   [
+    false,
+    "",
+    "11 is outside the allowed range 0–10"
+   ]
+  ],
+  [
+   "receipt_left_margin",
+   "-1",
+   [
+    false,
+    "",
+    "-1 is outside the allowed range 0–10"
+   ]
+  ],
+  [
+   "receipt_left_margin",
+   "3",
+   [
+    true,
+    "3",
+    ""
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "0",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "20",
+   [
+    true,
+    "20",
+    ""
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "21",
+   [
+    false,
+    "",
+    "21 is outside the allowed range 0–20"
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "7",
+   [
+    true,
+    "7",
+    ""
+   ]
+  ],
+  [
+   "receipt_feed_lines",
+   "x",
+   [
+    false,
+    "",
+    "'x' is not a number"
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "1",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "0",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "true",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "TRUE",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   " Yes ",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "on",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "off",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "no",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "",
+   [
+    true,
+    "0",
+    ""
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "maybe",
+   [
+    false,
+    "",
+    "'maybe' is not on/off"
+   ]
+  ],
+  [
+   "receipt_form_feed",
+   "2",
+   [
+    false,
+    "",
+    "'2' is not on/off"
+   ]
+  ],
+  [
+   "receipt_printer_mode",
+   "raw",
+   [
+    true,
+    "raw",
+    ""
+   ]
+  ],
+  [
+   "receipt_printer_mode",
+   "raster",
+   [
+    true,
+    "raster",
+    ""
+   ]
+  ],
+  [
+   "receipt_printer_mode",
+   "Raw",
+   [
+    false,
+    "",
+    "'Raw' is not one of raw, raster"
+   ]
+  ],
+  [
+   "receipt_printer_mode",
+   "pdf",
+   [
+    false,
+    "",
+    "'pdf' is not one of raw, raster"
+   ]
+  ],
+  [
+   "receipt_printer_mode",
+   "",
+   [
+    false,
+    "",
+    "'' is not one of raw, raster"
+   ]
+  ],
+  [
+   "receipt_font",
+   "a",
+   [
+    true,
+    "a",
+    ""
+   ]
+  ],
+  [
+   "receipt_font",
+   "b",
+   [
+    true,
+    "b",
+    ""
+   ]
+  ],
+  [
+   "receipt_font",
+   "c",
+   [
+    false,
+    "",
+    "'c' is not one of a, b"
+   ]
+  ],
+  [
+   "receipt_font",
+   "",
+   [
+    false,
+    "",
+    "'' is not one of a, b"
+   ]
+  ],
+  [
+   "receipt_raster_font_pt",
+   "",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_raster_font_pt",
+   "4",
+   [
+    false,
+    "",
+    "4 is outside the allowed range 5–14"
+   ]
+  ],
+  [
+   "receipt_raster_font_pt",
+   "5",
+   [
+    true,
+    "5",
+    ""
+   ]
+  ],
+  [
+   "receipt_raster_font_pt",
+   "14",
+   [
+    true,
+    "14",
+    ""
+   ]
+  ],
+  [
+   "receipt_raster_font_pt",
+   "15",
+   [
+    false,
+    "",
+    "15 is outside the allowed range 5–14"
+   ]
+  ],
+  [
+   "receipt_heading_size",
+   "normal",
+   [
+    true,
+    "normal",
+    ""
+   ]
+  ],
+  [
+   "receipt_heading_size",
+   "tall",
+   [
+    true,
+    "tall",
+    ""
+   ]
+  ],
+  [
+   "receipt_heading_size",
+   "double",
+   [
+    true,
+    "double",
+    ""
+   ]
+  ],
+  [
+   "receipt_heading_size",
+   "huge",
+   [
+    false,
+    "",
+    "'huge' is not one of normal, tall, double"
+   ]
+  ],
+  [
+   "receipt_total_size",
+   "normal",
+   [
+    true,
+    "normal",
+    ""
+   ]
+  ],
+  [
+   "receipt_total_size",
+   "tall",
+   [
+    true,
+    "tall",
+    ""
+   ]
+  ],
+  [
+   "receipt_total_size",
+   "double",
+   [
+    false,
+    "",
+    "'double' is not one of normal, tall"
+   ]
+  ],
+  [
+   "receipt_copies",
+   "1",
+   [
+    true,
+    "1",
+    ""
+   ]
+  ],
+  [
+   "receipt_copies",
+   "5",
+   [
+    true,
+    "5",
+    ""
+   ]
+  ],
+  [
+   "receipt_copies",
+   "0",
+   [
+    false,
+    "",
+    "0 is outside the allowed range 1–5"
+   ]
+  ],
+  [
+   "receipt_copies",
+   "6",
+   [
+    false,
+    "",
+    "6 is outside the allowed range 1–5"
+   ]
+  ],
+  [
+   "receipt_copies",
+   "2.7",
+   [
+    true,
+    "2",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "-",
+   [
+    true,
+    "-",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "=",
+   [
+    true,
+    "=",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "*",
+   [
+    true,
+    "*",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "_",
+   [
+    true,
+    "_",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   ".",
+   [
+    true,
+    ".",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "~",
+   [
+    true,
+    "~",
+    ""
+   ]
+  ],
+  [
+   "receipt_divider",
+   "#",
+   [
+    false,
+    "",
+    "'#' is not one of -, =, *, _, ., ~"
+   ]
+  ],
+  [
+   "receipt_divider",
+   "",
+   [
+    false,
+    "",
+    "'' is not one of -, =, *, _, ., ~"
+   ]
+  ],
+  [
+   "receipt_printer_name",
+   "",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_printer_name",
+   "  EPSON TM-U220  ",
+   [
+    true,
+    "EPSON TM-U220",
+    ""
+   ]
+  ],
+  [
+   "receipt_printer_name",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   [
+    true,
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ""
+   ]
+  ],
+  [
+   "receipt_printer_name",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   [
+    false,
+    "",
+    "longer than 200 characters"
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "",
+   [
+    true,
+    "",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "one",
+   [
+    true,
+    "one",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "one\ntwo  \n\n\n",
+   [
+    true,
+    "one\ntwo",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "a\r\nb",
+   [
+    true,
+    "a\nb",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "1\n2\n3\n4",
+   [
+    true,
+    "1\n2\n3\n4",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "1\n2\n3\n4\n5",
+   [
+    false,
+    "",
+    "more than 4 lines"
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   [
+    true,
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ""
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   [
+    false,
+    "",
+    "a line is longer than 60 characters"
+   ]
+  ],
+  [
+   "receipt_header_extra",
+   "  lead\n",
+   [
+    true,
+    "  lead",
+    ""
+   ]
+  ],
+  [
+   "no_such_key",
+   "1",
+   [
+    false,
+    "",
+    "unknown setting"
+   ]
+  ]
+ ],
+ "columns_for_width": [
+  [
+   57,
+   32
+  ],
+  [
+   70,
+   38
+  ],
+  [
+   76,
+   40
+  ],
+  [
+   80,
+   42
+  ],
+  [
+   102,
+   56
+  ],
+  [
+   56,
+   32
+  ],
+  [
+   58,
+   32
+  ],
+  [
+   60,
+   32
+  ],
+  [
+   65,
+   38
+  ],
+  [
+   73,
+   38
+  ],
+  [
+   78,
+   40
+  ],
+  [
+   90,
+   42
+  ],
+  [
+   100,
+   56
+  ],
+  [
+   110,
+   56
+  ],
+  [
+   30,
+   32
+  ],
+  [
+   120,
+   56
+  ],
+  [
+   "76",
+   40
+  ],
+  [
+   "x",
+   40
+  ],
+  [
+   null,
+   40
+  ],
+  [
+   57.0,
+   32
+  ],
+  [
+   75.9,
+   40
+  ]
+ ],
+ "columns_from_settings": [
+  [
+   "76",
+   "",
+   "a",
+   40
+  ],
+  [
+   "76",
+   "",
+   "b",
+   53
+  ],
+  [
+   "80",
+   "",
+   "b",
+   56
+  ],
+  [
+   "57",
+   "",
+   "b",
+   42
+  ],
+  [
+   "",
+   "",
+   "a",
+   40
+  ],
+  [
+   "",
+   "",
+   "b",
+   53
+  ],
+  [
+   "76",
+   "38",
+   "b",
+   38
+  ],
+  [
+   "76",
+   "17",
+   "a",
+   17
+  ],
+  [
+   "76",
+   "15",
+   "a",
+   40
+  ],
+  [
+   "x",
+   "",
+   "b",
+   53
+  ],
+  [
+   "102",
+   "",
+   "b",
+   74
+  ],
+  [
+   "58",
+   " ",
+   "a",
+   32
+  ]
+ ],
+ "layouts": [
+  [
+   {},
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_font": "b",
+    "receipt_paper_width_mm": "80"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": false,
+    "font": "a",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_printer_escpos": "0",
+    "receipt_font": "b",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": ""
+   },
+   {
+    "columns": 42,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": false,
+    "font": "a",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 42
+   }
+  ],
+  [
+   {
+    "receipt_printer_escpos": "1",
+    "receipt_font": "a",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "",
+    "receipt_feed_lines": "",
+    "receipt_form_feed": "1"
+   },
+   {
+    "columns": 32,
+    "margin": 0,
+    "feed_lines": null,
+    "form_feed": true,
+    "divider": "-",
+    "escpos": true,
+    "font": "a",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 32
+   }
+  ],
+  [
+   {
+    "receipt_columns": "20",
+    "receipt_left_margin": "10",
+    "receipt_printer_escpos": "1"
+   },
+   {
+    "columns": 20,
+    "margin": 4,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 16
+   }
+  ],
+  [
+   {
+    "receipt_left_margin": "9",
+    "receipt_columns": "40",
+    "receipt_printer_escpos": "0"
+   },
+   {
+    "columns": 40,
+    "margin": 9,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": false,
+    "font": "a",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 31
+   }
+  ],
+  [
+   {
+    "receipt_heading_size": "double",
+    "receipt_total_size": "tall",
+    "receipt_divider": "=",
+    "receipt_raster_font_pt": "9"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "=",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "double",
+    "total_size": "tall",
+    "raster_pt": 9,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_heading_size": "bogus",
+    "receipt_total_size": "bogus",
+    "receipt_divider": "#",
+    "receipt_raster_font_pt": "99"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_show_address": "0",
+    "receipt_show_phone": "0",
+    "receipt_show_trn": "0",
+    "receipt_show_cashier": "0",
+    "receipt_header_extra": "Welcome\nOpen 9-5",
+    "receipt_footer_extra": "Thank you\n\nCome again"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": false,
+    "show_phone": false,
+    "show_trn": false,
+    "show_cashier": false,
+    "header_extra": [
+     "Welcome",
+     "Open 9-5"
+    ],
+    "footer_extra": [
+     "Thank you",
+     "",
+     "Come again"
+    ],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_header_extra": "   ",
+    "receipt_footer_extra": "\n"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": 7,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ],
+  [
+   {
+    "receipt_feed_lines": "bad",
+    "receipt_form_feed": "0",
+    "receipt_left_margin": "bad"
+   },
+   {
+    "columns": 38,
+    "margin": 0,
+    "feed_lines": null,
+    "form_feed": false,
+    "divider": "-",
+    "escpos": true,
+    "font": "b",
+    "heading_size": "normal",
+    "total_size": "normal",
+    "raster_pt": null,
+    "show_address": true,
+    "show_phone": true,
+    "show_trn": true,
+    "show_cashier": true,
+    "header_extra": [],
+    "footer_extra": [],
+    "width": 38
+   }
+  ]
+ ],
+ "fold": [
+  [
+   "plain",
+   "ascii",
+   "plain"
+  ],
+  [
+   "plain",
+   "cp437",
+   "plain"
+  ],
+  [
+   "plain",
+   null,
+   "plain"
+  ],
+  [
+   "café",
+   "ascii",
+   "cafe"
+  ],
+  [
+   "café",
+   "cp437",
+   "café"
+  ],
+  [
+   "café",
+   null,
+   "café"
+  ],
+  [
+   "— dash – en",
+   "ascii",
+   "- dash - en"
+  ],
+  [
+   "— dash – en",
+   "cp437",
+   "- dash - en"
+  ],
+  [
+   "— dash – en",
+   null,
+   "— dash – en"
+  ],
+  [
+   "5 × 3 ≤ 4",
+   "ascii",
+   "5 x 3 <= 4"
+  ],
+  [
+   "5 × 3 ≤ 4",
+   "cp437",
+   "5 x 3 ≤ 4"
+  ],
+  [
+   "5 × 3 ≤ 4",
+   null,
+   "5 × 3 ≤ 4"
+  ],
+  [
+   "€10 £5 ½",
+   "ascii",
+   "EUR10 GBP5 ?"
+  ],
+  [
+   "€10 £5 ½",
+   "cp437",
+   "EUR10 £5 ½"
+  ],
+  [
+   "€10 £5 ½",
+   null,
+   "€10 £5 ½"
+  ],
+  [
+   "“quoted” ‘x’",
+   "ascii",
+   "\"quoted\" 'x'"
+  ],
+  [
+   "“quoted” ‘x’",
+   "cp437",
+   "\"quoted\" 'x'"
+  ],
+  [
+   "“quoted” ‘x’",
+   null,
+   "“quoted” ‘x’"
+  ],
+  [
+   "• bullet · dot",
+   "ascii",
+   "* bullet . dot"
+  ],
+  [
+   "• bullet · dot",
+   "cp437",
+   "* bullet · dot"
+  ],
+  [
+   "• bullet · dot",
+   null,
+   "• bullet · dot"
+  ],
+  [
+   " nbsp",
+   "ascii",
+   " nbsp"
+  ],
+  [
+   " nbsp",
+   "cp437",
+   " nbsp"
+  ],
+  [
+   " nbsp",
+   null,
+   " nbsp"
+  ],
+  [
+   "naïve ñ ü",
+   "ascii",
+   "naive n u"
+  ],
+  [
+   "naïve ñ ü",
+   "cp437",
+   "naïve ñ ü"
+  ],
+  [
+   "naïve ñ ü",
+   null,
+   "naïve ñ ü"
+  ],
+  [
+   "中文",
+   "ascii",
+   "??"
+  ],
+  [
+   "中文",
+   "cp437",
+   "??"
+  ],
+  [
+   "中文",
+   null,
+   "中文"
+  ],
+  [
+   "® ™",
+   "ascii",
+   "(R) (TM)"
+  ],
+  [
+   "® ™",
+   "cp437",
+   "(R) (TM)"
+  ],
+  [
+   "® ™",
+   null,
+   "® ™"
+  ],
+  [
+   "→ ✓ ⚠",
+   "ascii",
+   "-> v !"
+  ],
+  [
+   "→ ✓ ⚠",
+   "cp437",
+   "-> v !"
+  ],
+  [
+   "→ ✓ ⚠",
+   null,
+   "→ ✓ ⚠"
+  ],
+  [
+   "àèì",
+   "ascii",
+   "aei"
+  ],
+  [
+   "àèì",
+   "cp437",
+   "àèì"
+  ],
+  [
+   "àèì",
+   null,
+   "àèì"
+  ],
+  [
+   "█░",
+   "ascii",
+   "??"
+  ],
+  [
+   "█░",
+   "cp437",
+   "█░"
+  ],
+  [
+   "█░",
+   null,
+   "█░"
+  ],
+  [
+   "ẞ",
+   "ascii",
+   "?"
+  ],
+  [
+   "ẞ",
+   "cp437",
+   "?"
+  ],
+  [
+   "ẞ",
+   null,
+   "ẞ"
+  ]
+ ],
+ "finalize": [
+  {
+   "layout": {
+    "feed_lines": null,
+    "margin": 0,
+    "divider": "-"
+   },
+   "feed_override": null,
+   "margin_override": null,
+   "fold": "ascii",
+   "lines": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ],
+   "out": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "cafe - ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ]
+  },
+  {
+   "layout": {
+    "feed_lines": 3,
+    "margin": 2,
+    "divider": "="
+   },
+   "feed_override": null,
+   "margin_override": null,
+   "fold": "cp437",
+   "lines": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ],
+   "out": [
+    [
+     "    BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "  12 MAIN ST",
+     "normal"
+    ],
+    [
+     "  ====================",
+     "div"
+    ],
+    [
+     "  ITEM        1.00",
+     "normal"
+    ],
+    [
+     "  TOTAL      9.00",
+     "total"
+    ],
+    [
+     "  *** VOID ***",
+     "title"
+    ],
+    [
+     "  café - ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ]
+   ]
+  },
+  {
+   "layout": {
+    "feed_lines": 0,
+    "margin": 0,
+    "divider": "*"
+   },
+   "feed_override": null,
+   "margin_override": null,
+   "fold": null,
+   "lines": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ],
+   "out": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "********************",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ]
+   ]
+  },
+  {
+   "layout": {
+    "feed_lines": 5,
+    "margin": 0,
+    "divider": "-"
+   },
+   "feed_override": [
+    "set",
+    1
+   ],
+   "margin_override": [
+    "set",
+    4
+   ],
+   "fold": "ascii",
+   "lines": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ],
+   "out": [
+    [
+     "      BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "    12 MAIN ST",
+     "normal"
+    ],
+    [
+     "    --------------------",
+     "div"
+    ],
+    [
+     "    ITEM        1.00",
+     "normal"
+    ],
+    [
+     "    TOTAL      9.00",
+     "total"
+    ],
+    [
+     "    *** VOID ***",
+     "title"
+    ],
+    [
+     "    cafe - ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ]
+   ]
+  },
+  {
+   "layout": {
+    "feed_lines": null,
+    "margin": 3,
+    "divider": "~"
+   },
+   "feed_override": [
+    "set",
+    null
+   ],
+   "margin_override": [
+    "set",
+    0
+   ],
+   "fold": "cp437",
+   "lines": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "--------------------",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café — ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ],
+   "out": [
+    [
+     "  BIZ NAME  ",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "~~~~~~~~~~~~~~~~~~~~",
+     "div"
+    ],
+    [
+     "ITEM        1.00",
+     "normal"
+    ],
+    [
+     "TOTAL      9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "café - ok",
+     "normal"
+    ],
+    [
+     "",
+     "normal"
+    ],
+    [
+     "  ",
+     "normal"
+    ]
+   ]
+  }
+ ],
+ "escpos": [
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21001b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21001b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21101b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21101b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21301b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21301b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21001b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21001b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21101b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21101b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21301b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b4501544f54414c20392e30300a1b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21301b45011b61011b740042495a204e414d450a1b21001b21001b21001b45001b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b4501544f54414c20392e30300a1b21001b21001b21001b45001b45012a2a2a20564f4944202a2a2a0a1b45007468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b45011b4d01544f54414c20392e30300a1b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "BIZ NAME",
+     "biz_name"
+    ],
+    [
+     "12 MAIN ST",
+     "normal"
+    ],
+    [
+     "----------",
+     "div"
+    ],
+    [
+     "ITEM 1.00",
+     "normal"
+    ],
+    [
+     "TOTAL 9.00",
+     "total"
+    ],
+    [
+     "*** VOID ***",
+     "title"
+    ],
+    [
+     "thanks",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b740042495a204e414d450a1b21001b21001b21001b45001b4d011b61003132204d41494e2053540a2d2d2d2d2d2d2d2d2d2d0a4954454d20312e30300a1b21001b21001b21101b45011b4d01544f54414c20392e30300a1b21001b21001b21001b45001b4d011b45011b4d012a2a2a20564f4944202a2a2a0a1b45001b4d017468616e6b730a"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b61010a1b21001b21001b21001b45001b61001b45010a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b61010a1b21001b21001b21001b45001b61001b45010a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21001b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21101b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "café £ ½ ñ █",
+     "normal"
+    ],
+    [
+     "  ",
+     "biz_name"
+    ],
+    [
+     "",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b740063616682209c20ab20a420db0a1b21001b21001b21301b45011b4d011b61010a1b21001b21001b21001b45001b4d011b61001b45011b4d010a1b45001b4d01"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b64061d5600"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b40"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d01"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a1b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "only",
+     "normal"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b74006f6e6c790a"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b45001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d011b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b45011b7400540a1b4500"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "T",
+     "title"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b45011b4d011b7400540a1b45001b4d01"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21001b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21001b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21101b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21101b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21301b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21301b45011b61011b74004249470a1b21001b21001b21001b45001b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": true,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b61001b64061d5600"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21001b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21001b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21101b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21101b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b21001b21001b21301b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "a",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b21001b21001b21301b45011b61011b74004249470a1b21001b21001b21001b45001b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "normal",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21001b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "tall",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21101b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "normal",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  },
+  {
+   "lines": [
+    [
+     "BIG",
+     "biz_name"
+    ]
+   ],
+   "cut": false,
+   "font": "b",
+   "heading": "double",
+   "total": "tall",
+   "hex": "1b401b4d011b21001b21001b21301b45011b4d011b61011b74004249470a1b21001b21001b21001b45001b4d011b6100"
+  }
+ ],
+ "kick": [
+  [
+   2,
+   "1b70003232"
+  ],
+  [
+   5,
+   "1b70013232"
+  ],
+  [
+   0,
+   "1b70003232"
+  ],
+  [
+   3,
+   "1b70003232"
+  ]
+ ],
+ "setup_code": [
+  [
+   {},
+   "6956-92B7"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_font": "b",
+    "receipt_paper_width_mm": "80"
+   },
+   "96C8-1C8B"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_printer_escpos": "0",
+    "receipt_font": "b",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": ""
+   },
+   "2059-204F"
+  ],
+  [
+   {
+    "receipt_printer_escpos": "1",
+    "receipt_font": "a",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "",
+    "receipt_feed_lines": "",
+    "receipt_form_feed": "1"
+   },
+   "FBA9-1868"
+  ],
+  [
+   {
+    "receipt_columns": "20",
+    "receipt_left_margin": "10",
+    "receipt_printer_escpos": "1"
+   },
+   "184A-4E31"
+  ],
+  [
+   {
+    "receipt_left_margin": "9",
+    "receipt_columns": "40",
+    "receipt_printer_escpos": "0"
+   },
+   "35E5-AE18"
+  ],
+  [
+   {
+    "receipt_heading_size": "double",
+    "receipt_total_size": "tall",
+    "receipt_divider": "=",
+    "receipt_raster_font_pt": "9"
+   },
+   "0B6C-F8AC"
+  ],
+  [
+   {
+    "receipt_heading_size": "bogus",
+    "receipt_total_size": "bogus",
+    "receipt_divider": "#",
+    "receipt_raster_font_pt": "99"
+   },
+   "F73E-78B3"
+  ],
+  [
+   {
+    "receipt_show_address": "0",
+    "receipt_show_phone": "0",
+    "receipt_show_trn": "0",
+    "receipt_show_cashier": "0",
+    "receipt_header_extra": "Welcome\nOpen 9-5",
+    "receipt_footer_extra": "Thank you\n\nCome again"
+   },
+   "B222-89F9"
+  ],
+  [
+   {
+    "receipt_header_extra": "   ",
+    "receipt_footer_extra": "\n"
+   },
+   "6956-92B7"
+  ],
+  [
+   {
+    "receipt_feed_lines": "bad",
+    "receipt_form_feed": "0",
+    "receipt_left_margin": "bad"
+   },
+   "A270-EC2A"
+  ],
+  [
+   {
+    "receipt_printer_name": "X"
+   },
+   "6956-92B7"
+  ],
+  [
+   {
+    "receipt_printer_name": "Y"
+   },
+   "6956-92B7"
+  ]
+ ],
+ "profiles": [
+  [
+   "epson_tm_u220",
+   "Epson TM-U220 (dot matrix, 76 mm, tear-off)",
+   "Impact printer on roll paper, no cutter. Plain-text raw mode, no form feed. Feed lines are an estimate — run the calibration wizard.",
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "76",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "0",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   }
+  ],
+  [
+   "thermal_58",
+   "Thermal 58 mm (ESC/POS, tear-off)",
+   "Small thermal printer without a cutter.",
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "4",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   }
+  ],
+  [
+   "thermal_80_cutter",
+   "Thermal 80 mm with auto-cutter (ESC/POS)",
+   "The most common POS thermal printer. The printer feeds and cuts by itself.",
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "1"
+   }
+  ],
+  [
+   "thermal_80_teaoff",
+   "Thermal 80 mm, tear-off (no cutter)",
+   "80 mm thermal printer you tear by hand.",
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   }
+  ],
+  [
+   "windows_driver_80",
+   "Windows driver, 80 mm (graphics / raster mode)",
+   "For a printer with its own Windows driver that can print graphics. Not for a Generic / Text Only queue.",
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   }
+  ]
+ ],
+ "matching_profile": [
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "76",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "0",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   "epson_tm_u220"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "76",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "9",
+    "receipt_form_feed": "0",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "76",
+    "receipt_columns": "33",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "0",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "4",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   "thermal_58"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "9",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "57",
+    "receipt_columns": "33",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "4",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "1"
+   },
+   "thermal_80_cutter"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "9",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "1"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "33",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "1"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   "thermal_80_teaoff"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "9",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "33",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "5",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "1",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   "windows_driver_80"
+  ],
+  [
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "9",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {
+    "receipt_printer_mode": "raster",
+    "receipt_paper_width_mm": "80",
+    "receipt_columns": "33",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "2",
+    "receipt_form_feed": "1",
+    "receipt_printer_escpos": "0",
+    "receipt_printer_has_cutter": "0"
+   },
+   null
+  ],
+  [
+   {},
+   null
+  ]
+ ],
+ "check_queue": [
+  [
+   "",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "info",
+     "No printer chosen: receipts go to the Windows default printer."
+    ]
+   ]
+  ],
+  [
+   "  ",
+   "raster",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "info",
+     "No printer chosen: receipts go to the Windows default printer."
+    ]
+   ]
+  ],
+  [
+   "missing",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "warn",
+     "'missing' is not one of the installed printers. Pick it from the list so receipts don't go nowhere."
+    ]
+   ]
+  ],
+  [
+   "missing",
+   "raw",
+   [],
+   [
+    [
+     "info",
+     "Could not list the installed printers on this PC."
+    ]
+   ]
+  ],
+  [
+   "epson tm",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Raw printing: bytes go straight to the printer, so the driver's page size and margins don't apply (EPSON TM-T88 Receipt)."
+    ],
+    [
+     "info",
+     "Connected on USB001."
+    ]
+   ]
+  ],
+  [
+   "EPSON TM",
+   "raster",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Raster printing through 'EPSON TM-T88 Receipt'. The page size is set from the paper-width setting."
+    ],
+    [
+     "info",
+     "Connected on USB001."
+    ]
+   ]
+  ],
+  [
+   "Text Printer",
+   "raster",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "warn",
+     "'Text Printer' uses a Generic / Text Only driver, which cannot print graphics. Switch the print mode to Raw (plain text)."
+    ],
+    [
+     "info",
+     "Connected on LPT1:."
+    ]
+   ]
+  ],
+  [
+   "text printer",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Generic / Text Only driver with raw printing: the receipt is sent straight to the printer. The queue's page size is ignored."
+    ],
+    [
+     "info",
+     "Connected on LPT1:."
+    ]
+   ]
+  ],
+  [
+   "Gen2",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Generic / Text Only driver with raw printing: the receipt is sent straight to the printer. The queue's page size is ignored."
+    ]
+   ]
+  ],
+  [
+   "Gen2",
+   "raster",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "warn",
+     "'Gen2' uses a Generic / Text Only driver, which cannot print graphics. Switch the print mode to Raw (plain text)."
+    ]
+   ]
+  ],
+  [
+   "NoDriver",
+   "raw",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Raw printing: bytes go straight to the printer, so the driver's page size and margins don't apply (driver unknown)."
+    ]
+   ]
+  ],
+  [
+   "NoDriver",
+   "raster",
+   [
+    {
+     "name": "EPSON TM",
+     "driver": "EPSON TM-T88 Receipt",
+     "port": "USB001"
+    },
+    {
+     "name": "Text Printer",
+     "driver": "Generic / Text Only",
+     "port": "LPT1:"
+    },
+    {
+     "name": "Gen2",
+     "driver": "generic something",
+     "port": ""
+    },
+    {
+     "name": "NoDriver",
+     "driver": "",
+     "port": ""
+    }
+   ],
+   [
+    [
+     "ok",
+     "Raster printing through 'the driver'. The page size is set from the paper-width setting."
+    ]
+   ]
+  ]
+ ]
+}
