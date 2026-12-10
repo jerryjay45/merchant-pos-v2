@@ -18,7 +18,9 @@ use slint::ComponentHandle;
 
 mod groups;
 mod item_groups;
+mod setup_pages;
 mod stock_settings;
+mod users_page;
 mod stock;
 mod product_form;
 mod quick_keys;
@@ -361,7 +363,7 @@ mod ui_tests {
     use pos_core::{PackRole, ProductRepository, Role, User};
     use pos_db::{ConfigDb, ProductsDb, UsersDb};
 
-    use crate::{supervisor, SupervisorWindow};
+    use crate::{supervisor, BusinessState, CheckoutState, DrawerState, PermState, SupervisorWindow, TaxState, UsersState};
 
     fn window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
         init_backend();
@@ -850,6 +852,294 @@ mod ui_tests {
         win.invoke_adj_close();
     }
 
+    // ── Setup pages ──
+
+    fn manager_window() -> (SupervisorWindow, Arc<supervisor::Ctx>, Arc<std::sync::atomic::AtomicBool>) {
+        use std::sync::atomic::AtomicBool;
+        init_backend();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+        });
+        let out = Arc::new(AtomicBool::new(false));
+        let flag = out.clone();
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), move || flag.store(true, std::sync::atomic::Ordering::SeqCst)).unwrap();
+        (win, ctx, out)
+    }
+
+    fn setup_business_saves_exactly_what_is_typed_and_can_clear_a_field() {
+        use pos_core::ConfigRepository;
+        use slint::ComponentHandle;
+        let (win, ctx, _) = manager_window();
+        win.invoke_area_selected("setup".into());
+        win.invoke_page_selected("business".into());
+        let s = win.global::<BusinessState>();
+        // what is stored is shown when the page opens (the install's business row)
+        let stored = ctx.config.business_details().unwrap();
+        assert_eq!(s.get_name().to_string(), stored.name);
+        s.set_name("  john's \n supermarket ".into());
+        s.set_subtitle("portmore   branch".into());
+        s.set_address("12 main street\n\nportmore".into());
+        s.set_phone(" 876-555-0100 ".into());
+        s.set_email(" Me@Shop.com ".into());
+        s.set_tax_id("abc123".into());
+        s.set_footer("thanks!".into());
+        s.invoke_edited();
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "✓  Business info saved.");
+        // shown back as stored and printed
+        assert_eq!(s.get_name().to_string(), "JOHN'S\nSUPERMARKET");
+        assert_eq!(s.get_subtitle().to_string(), "PORTMORE BRANCH");
+        assert_eq!(s.get_email().to_string(), "Me@Shop.com");
+        let d = ctx.config.business_details().unwrap();
+        assert_eq!((d.address.as_str(), d.phone.as_str(), d.tax_id.as_str(), d.receipt_footer.as_str()), ("12 MAIN STREET\nPORTMORE", "876-555-0100", "ABC123", "THANKS!"));
+        // a field can be cleared, unlike in the first-run wizard
+        s.set_phone("".into());
+        s.invoke_save();
+        assert_eq!(ctx.config.business_details().unwrap().phone, "");
+        // too long: refused, the field is named, nothing is written
+        s.set_address("A".repeat(301).into());
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Address is too long (the limit is 300 characters).");
+        assert!(!s.get_status_ok());
+        assert_eq!(ctx.config.business_details().unwrap().address, "12 MAIN STREET\nPORTMORE");
+    }
+
+    fn setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python() {
+        use pos_core::ConfigRepository;
+        use slint::ComponentHandle;
+        let (win, ctx, _) = manager_window();
+        win.invoke_area_selected("setup".into());
+        win.invoke_page_selected("tax".into());
+        let s = win.global::<TaxState>();
+        // nothing stored yet: Python's defaults
+        assert_eq!((s.get_gct().to_string(), s.get_currency().to_string(), s.get_terminal().to_string()), ("16.50".into(), "$".into(), "01".into()));
+        s.set_gct("abc".into());
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Enter the GCT rate as a number from 0 to 100.");
+        s.set_gct("7".into());
+        s.set_currency(" J$ ".into());
+        s.invoke_save(); // same terminal: no question
+        assert_eq!(s.get_status().to_string(), "✓  Tax & currency saved.");
+        assert_eq!(ctx.config.get("gct_rate").unwrap().as_deref(), Some("0.07"));
+        assert_eq!(ctx.config.get("currency_symbol").unwrap().as_deref(), Some("J$"));
+        assert_eq!(s.get_gct().to_string(), "7.00");
+        // a new terminal ID is asked about first, and "no" changes nothing
+        s.set_terminal("t01".into());
+        s.invoke_save();
+        assert_eq!(win.get_confirm_title().to_string(), "Change Terminal ID");
+        assert!(win.get_confirm_message().contains("numbered T01-0001, T01-0002"));
+        win.invoke_cancelled();
+        assert_eq!(ctx.config.get("terminal_id").unwrap().as_deref(), Some("01"));
+        s.invoke_save();
+        win.invoke_confirmed();
+        assert_eq!(ctx.config.get("terminal_id").unwrap().as_deref(), Some("T01"));
+        s.set_terminal("T 1".into());
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Terminal ID must contain only letters and numbers.");
+    }
+
+    fn setup_checkout_cash_drawer_and_permissions_save_and_guard_logout() {
+        use pos_core::ConfigRepository;
+        use slint::ComponentHandle;
+        let (win, ctx, logged_out) = manager_window();
+        win.invoke_area_selected("setup".into());
+        // checkout
+        win.invoke_page_selected("checkout".into());
+        let c = win.global::<CheckoutState>();
+        assert_eq!((c.get_theme_index(), c.get_quick().to_string()), (0, "2, 5, 10, 20, 50, 100".into()));
+        c.set_quick("5, x".into());
+        c.invoke_save();
+        assert_eq!(c.get_status().to_string(), "Quick-cash amounts must be numbers separated by commas.");
+        c.set_theme_index(1);
+        c.set_quick("5; 10 ,2.5".into());
+        c.invoke_save();
+        assert_eq!(c.get_quick().to_string(), "5, 10, 2.5");
+        assert_eq!(ctx.config.get("theme").unwrap().as_deref(), Some("blue"));
+        assert_eq!(ctx.config.get("checkout_quick_amounts").unwrap().as_deref(), Some("5,10,2.5"));
+        // cash drawer
+        win.invoke_page_selected("cashdrawer".into());
+        let d = win.global::<DrawerState>();
+        assert!(!d.get_enabled() && d.get_count() && d.get_float().to_string() == "0.00");
+        d.set_float("abc".into());
+        d.invoke_save();
+        assert_eq!(d.get_status().to_string(), "Enter the standard float as an amount, like 50.00.");
+        d.set_enabled(true);
+        d.set_count(false);
+        d.set_float("75.5".into());
+        d.invoke_save();
+        assert!(d.get_status().starts_with("✓  Cash drawer settings saved."));
+        assert_eq!(d.get_float().to_string(), "75.50");
+        for (k, v) in [("cash_drawer_enabled", "1"), ("cash_drawer_float", "75.50"), ("cash_drawer_count_enabled", "0")] {
+            assert_eq!(ctx.config.get(k).unwrap().as_deref(), Some(v), "{k}");
+        }
+        // permissions
+        win.invoke_page_selected("permissions".into());
+        let p = win.global::<PermState>();
+        assert!(!p.get_remove_auth() && !p.get_session_gate() && !p.get_cart_qty_edit());
+        p.set_session_gate(true);
+        p.invoke_edited();
+        // an unsaved edit is caught at logout, and the page is named
+        win.invoke_logout();
+        assert_eq!(win.get_confirm_title().to_string(), "Unsaved changes");
+        assert!(win.get_confirm_message().contains("Permissions"), "{}", win.get_confirm_message());
+        assert!(!logged_out.load(std::sync::atomic::Ordering::SeqCst));
+        win.invoke_cancelled();
+        p.invoke_save();
+        assert_eq!(p.get_status().to_string(), "✓  Permissions saved.");
+        assert_eq!(ctx.config.get("session_gate").unwrap().as_deref(), Some("1"));
+        assert_eq!(ctx.config.get("allow_cart_qty_edit").unwrap().as_deref(), Some("0"));
+        // a page visited and left alone is not "unsaved"; all saved: logout goes through
+        win.invoke_logout();
+        assert!(logged_out.load(std::sync::atomic::Ordering::SeqCst), "still reported as unsaved: {}", win.get_confirm_message());
+    }
+
+    fn setup_users_list_add_edit_protect_the_last_manager_and_delete() {
+        use pos_core::{verify_password, Role, StockRepository, UserAdminRepository, UserEdit, UserRepository};
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, _) = manager_window(); // the logged-in manager is user id 1
+        let omar = ctx.users.add_user("omar brown", "obrown", "HASH-OMAR", Role::Manager, true).unwrap();
+        assert_eq!(omar, 1);
+        let jane = ctx.users.add_user("jane smith", "jsmith", "HASH-JANE", Role::Cashier, true).unwrap();
+        ctx.users.add_user("ana smith", "ana", "HASH-ANA", Role::Supervisor, false).unwrap();
+        win.invoke_area_selected("setup".into());
+        win.invoke_page_selected("users".into());
+        let u = win.global::<UsersState>();
+        let names = |u: &UsersState| (0..u.get_rows().row_count()).map(|i| u.get_rows().row_data(i).unwrap().name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&u), ["JANE SMITH", "OMAR BROWN", "ANA SMITH"], "by role, then name");
+        assert_eq!(u.get_rows().row_data(2).unwrap().active, false);
+
+        // search and role filter, live
+        u.set_search("SMITH".into());
+        u.invoke_filter_changed();
+        assert_eq!(names(&u), ["JANE SMITH", "ANA SMITH"]);
+        u.set_role_index(1); // cashier
+        u.invoke_filter_changed();
+        assert_eq!(names(&u), ["JANE SMITH"]);
+        u.set_search("zzz".into());
+        u.invoke_filter_changed();
+        assert_eq!(u.get_empty().to_string(), "No users match.");
+        u.set_search("".into());
+        u.set_role_index(0);
+        u.invoke_filter_changed();
+
+        // add: each missing piece is named, then the account exists and the password works
+        u.invoke_add();
+        assert!(u.get_dialog_open() && u.get_dialog_title().to_string() == "Add User" && !u.get_d_can_delete());
+        u.invoke_save();
+        assert_eq!(u.get_d_error().to_string(), "Full name and username are required.");
+        u.set_d_name("bob lee".into());
+        u.set_d_username("bob".into());
+        u.invoke_save();
+        assert_eq!(u.get_d_error().to_string(), "Password required for new user.");
+        u.set_d_password("secret".into());
+        u.set_d_role_index(1);
+        u.invoke_save();
+        assert!(!u.get_dialog_open());
+        let bob = ctx.users.find_by_username("bob").unwrap().unwrap();
+        assert_eq!((bob.user.full_name.as_str(), bob.user.role, bob.user.is_active), ("BOB LEE", Role::Supervisor, true));
+        assert!(verify_password("secret", &bob.password_hash) && verify_password("  SECRET ", &bob.password_hash), "passwords are not case sensitive, like Python");
+        assert!(!verify_password("other", &bob.password_hash));
+        // the same username again (any letter case) is refused plainly
+        u.invoke_add();
+        u.set_d_name("other bob".into());
+        u.set_d_username("BOB".into());
+        u.set_d_password("x".into());
+        u.invoke_save();
+        assert_eq!(u.get_d_error().to_string(), "That username is already taken.");
+        assert!(u.get_dialog_open());
+        u.invoke_cancel();
+
+        // edit: a blank password keeps the old one; a typed one replaces it
+        let row = names(&u).iter().position(|n| n == "JANE SMITH").unwrap() as i32;
+        u.invoke_edit(row);
+        assert_eq!(u.get_dialog_title().to_string(), "Edit: JANE SMITH");
+        assert!(u.get_d_can_delete());
+        assert_eq!(u.get_d_password_placeholder().to_string(), "Password (leave blank to keep)");
+        u.set_d_name("jane q smith".into());
+        u.invoke_save();
+        let rec = ctx.users.find_by_username("JSMITH").unwrap().unwrap();
+        assert_eq!((rec.user.full_name.as_str(), rec.password_hash.as_str()), ("JANE Q SMITH", "HASH-JANE"));
+        u.invoke_edit(names(&u).iter().position(|n| n == "JANE Q SMITH").unwrap() as i32);
+        u.set_d_password("fresh1".into());
+        u.invoke_save();
+        assert!(verify_password("fresh1", &ctx.users.find_by_username("JSMITH").unwrap().unwrap().password_hash));
+
+        // your own account: no Delete button, and as the only active manager it can't be demoted
+        u.invoke_edit(names(&u).iter().position(|n| n == "OMAR BROWN").unwrap() as i32);
+        assert!(!u.get_d_can_delete());
+        u.set_d_role_index(0);
+        u.invoke_save();
+        assert!(u.get_d_error().starts_with("This is the only active manager."), "{}", u.get_d_error());
+        u.set_d_role_index(2);
+        u.set_d_active(false);
+        u.invoke_save();
+        assert!(u.get_d_error().starts_with("This is the only active manager."));
+        u.invoke_cancel();
+        assert_eq!(ctx.users.get_user(omar).unwrap().unwrap().role, Role::Manager);
+
+        // "Delete" archives: the dialog says what stays on record, the account leaves the list and
+        // can't log in, its history still reads, and its username can be used again. Bob has
+        // changed some stock, so that is named.
+        let bob_id = bob.user.id;
+        {
+            use pos_core::{ProductRepository, StockRepository};
+            let product = ctx.products.add(&pw("P1", "TEST ITEM", 100, 150), 0.10).unwrap();
+            ctx.products.adjust_product(product, 5.0, "Restock", Some(bob_id)).unwrap();
+        }
+        u.invoke_edit(names(&u).iter().position(|n| n == "BOB LEE").unwrap() as i32);
+        assert!(u.get_d_can_delete());
+        u.invoke_delete_user();
+        assert_eq!(win.get_confirm_title().to_string(), "Delete User");
+        assert!(win.get_confirm_message().contains("Its history stays on record and can still be read: stock changes."), "{}", win.get_confirm_message());
+        assert!(win.get_confirm_message().contains("Its username can be used again."));
+        win.invoke_confirmed();
+        assert!(!u.get_dialog_open());
+        assert!(!names(&u).contains(&"BOB LEE".to_string()), "gone from the list");
+        assert!(ctx.users.get_user(bob_id).unwrap().is_none());
+        assert_eq!(ctx.users.full_names(&[bob_id]).unwrap(), [(bob_id, "BOB LEE".to_string())], "but his name still reads wherever his history shows it");
+        assert_eq!(ctx.products.stock_changes_by(bob_id).unwrap(), 1, "and his stock change is still on record");
+        // he cannot log in: the real username no longer finds him, and what is left of him has no password
+        assert!(ctx.users.find_by_username("bob").unwrap().is_none());
+        let left = ctx.users.find_by_username(&format!("BOB~{bob_id}")).unwrap().unwrap();
+        assert!(!left.user.is_active && left.password_hash.is_empty());
+        // the username is free again
+        u.invoke_add();
+        u.set_d_name("second bob".into());
+        u.set_d_username("bob".into());
+        u.set_d_password("pw".into());
+        u.invoke_save();
+        assert_eq!(u.get_d_error().to_string(), "");
+        assert!(names(&u).contains(&"SECOND BOB".to_string()));
+
+        // delete asks first
+        u.invoke_edit(names(&u).iter().position(|n| n == "JANE Q SMITH").unwrap() as i32);
+        u.invoke_delete_user();
+        assert_eq!(win.get_confirm_title().to_string(), "Delete User");
+        assert_eq!(
+            win.get_confirm_message().to_string(),
+            "Delete 'JANE Q SMITH'?\n\nThe account leaves the list and can no longer log in. Its username can be used again.\n\nTransaction history will not be affected."
+        );
+        win.invoke_cancelled();
+        assert!(ctx.users.get_user(jane).unwrap().is_some());
+        u.invoke_delete_user();
+        win.invoke_confirmed();
+        assert!(ctx.users.get_user(jane).unwrap().is_none());
+        assert!(!u.get_dialog_open());
+
+        // the only active manager, when it is not you, can't be deleted either
+        ctx.users.update_user(omar, &UserEdit { full_name: "OMAR BROWN".into(), username: "OBROWN".into(), password_hash: None, role: Role::Manager, is_active: false }).unwrap();
+        let sole = ctx.users.add_user("sole manager", "sole", "H", Role::Manager, true).unwrap();
+        win.invoke_page_selected("users".into()); // coming back reloads the list
+        u.invoke_edit(names(&u).iter().position(|n| n == "SOLE MANAGER").unwrap() as i32);
+        assert!(u.get_d_can_delete());
+        u.invoke_delete_user();
+        assert_eq!(u.get_d_error().to_string(), "This is the only active manager account.");
+        assert!(ctx.users.get_user(sole).unwrap().is_some());
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
@@ -857,6 +1147,10 @@ mod ui_tests {
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
+            ("setup_business_saves_exactly_what_is_typed_and_can_clear_a_field", setup_business_saves_exactly_what_is_typed_and_can_clear_a_field),
+            ("setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python", setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python),
+            ("setup_checkout_cash_drawer_and_permissions_save_and_guard_logout", setup_checkout_cash_drawer_and_permissions_save_and_guard_logout),
+            ("setup_users_list_add_edit_protect_the_last_manager_and_delete", setup_users_list_add_edit_protect_the_last_manager_and_delete),
             ("a_missing_single_barcode_is_refused_and_nothing_is_saved", a_missing_single_barcode_is_refused_and_nothing_is_saved),
             ("the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost", the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost),
             ("the_groups_page_lists_deletes_and_explains_a_refusal", the_groups_page_lists_deletes_and_explains_a_refusal),

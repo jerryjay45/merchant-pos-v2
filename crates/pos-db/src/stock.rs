@@ -172,6 +172,11 @@ impl StockRepository for ProductsDb {
         .map_err(storage)
     }
 
+    fn stock_changes_by(&self, user_id: i64) -> Result<u64, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row("SELECT COUNT(*) FROM stock_adjustments WHERE adjusted_by = ?1", [user_id], |r| r.get::<_, i64>(0)).map(|n| n as u64).map_err(storage)
+    }
+
     fn adjust_product(&self, product_id: i64, delta: f64, reason: &str, user_id: Option<i64>) -> Result<StockChange, ProductError> {
         let delta = clean_qty(delta);
         let mut conn = self.conn.lock().map_err(storage)?;

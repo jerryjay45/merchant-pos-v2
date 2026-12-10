@@ -154,7 +154,7 @@ pub fn normalize_business(b: &BusinessInfo) -> BusinessInfo {
     }
 }
 
-fn rate_to_setting(rate_pct: f64) -> String {
+pub(crate) fn rate_to_setting(rate_pct: f64) -> String {
     // 16.5 -> "0.165", 7 -> "0.07", like str(value / 100) in Python.
     format!("{}", (rate_pct * 100.0).round() / 10_000.0)
 }

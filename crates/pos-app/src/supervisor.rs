@@ -106,13 +106,16 @@ fn load(win: &SupervisorWindow, ctx: &Arc<Ctx>, state: &Shared) {
     });
 }
 
-fn show_page(win: &SupervisorWindow, key: &str, title: &str, ctx: &Arc<Ctx>, state: &Shared, first_time: &mut bool, groups: &groups::Page, stock: &stock::Page, quick: &quick_keys::Page, item_groups: &crate::item_groups::Page, stock_settings: &crate::stock_settings::Page) {
+fn show_page(win: &SupervisorWindow, key: &str, title: &str, ctx: &Arc<Ctx>, state: &Shared, first_time: &mut bool, groups: &groups::Page, stock: &stock::Page, quick: &quick_keys::Page, item_groups: &crate::item_groups::Page, stock_settings: &crate::stock_settings::Page, setup: &crate::setup_pages::Pages) {
     win.set_current_page(key.into());
     win.set_page_title(title.into());
     let built = nav::is_built(key);
     win.set_page_built(built);
     if key == "groups" && built {
         groups.load(win); // the page always shows what is stored now
+    }
+    if built && crate::setup_pages::Pages::KEYS.contains(&key) {
+        setup.load(key, win);
     }
     if key == "stocksettings" && built {
         stock_settings.load(win); // the page always shows what is stored now
@@ -184,10 +187,11 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let quick_page = quick_keys::wire(&win, ctx.clone());
     let item_groups_page = crate::item_groups::wire(&win, ctx.clone(), confirm_slot.clone(), user.id);
     let stock_settings_page = crate::stock_settings::wire(&win, ctx.clone());
+    let setup_pages = crate::setup_pages::wire(&win, ctx.clone(), confirm_slot.clone(), user.id);
 
     // Open the first area / first page.
     let select_area = {
-        let (weak, areas, ctx, state, first_load, groups_page, stock_page, quick_page, ig_page, ss_page) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone(), stock_settings_page.clone());
+        let (weak, areas, ctx, state, first_load, groups_page, stock_page, quick_page, ig_page, ss_page, setup) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone(), stock_settings_page.clone(), setup_pages.clone());
         move |key: &str, page_key: Option<&str>| {
             let Some(win) = weak.upgrade() else { return };
             let Some(area) = areas.iter().find(|a| a.key == key) else { return };
@@ -198,7 +202,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
                 .or_else(|| area.pages.first());
             if let Some(p) = page {
                 let mut first = first_load.get();
-                show_page(&win, p.key, p.title, &ctx, &state, &mut first, &groups_page, &stock_page, &quick_page, &ig_page, &ss_page);
+                show_page(&win, p.key, p.title, &ctx, &state, &mut first, &groups_page, &stock_page, &quick_page, &ig_page, &ss_page, &setup);
                 first_load.set(first);
             }
         }
@@ -215,13 +219,13 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let sa = select_area.clone();
     win.on_area_selected(move |k| sa(k.as_str(), None));
 
-    let (weak, areas2, ctx2, state2, first2, groups2, stock2, quick2, ig2, ss2) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone(), stock_settings_page.clone());
+    let (weak, areas2, ctx2, state2, first2, groups2, stock2, quick2, ig2, ss2, setup2) = (win.as_weak(), areas.clone(), ctx.clone(), state.clone(), first_load.clone(), groups_page.clone(), stock_page.clone(), quick_page.clone(), item_groups_page.clone(), stock_settings_page.clone(), setup_pages.clone());
     win.on_page_selected(move |k| {
         let Some(win) = weak.upgrade() else { return };
         let area_key = win.get_current_area();
         let Some(p) = areas2.iter().find(|a| a.key == area_key.as_str()).and_then(|a| a.pages.iter().find(|p| p.key == k.as_str())) else { return };
         let mut first = first2.get();
-        show_page(&win, p.key, p.title, &ctx2, &state2, &mut first, &groups2, &stock2, &quick2, &ig2, &ss2);
+        show_page(&win, p.key, p.title, &ctx2, &state2, &mut first, &groups2, &stock2, &quick2, &ig2, &ss2, &setup2);
         first2.set(first);
     });
 
@@ -280,7 +284,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     // Logging out with edits that were never saved asks first (like the Python app).
     let on_logout = std::rc::Rc::new(on_logout);
     {
-        let (weak, groups_page, quick_page, stock_settings_page, slot) = (win.as_weak(), groups_page.clone(), quick_page.clone(), stock_settings_page.clone(), confirm_slot);
+        let (weak, groups_page, quick_page, stock_settings_page, setup_for_logout, slot) = (win.as_weak(), groups_page.clone(), quick_page.clone(), stock_settings_page.clone(), setup_pages.clone(), confirm_slot);
         win.on_logout(move || {
             let mut unsaved = Vec::new();
             if groups_page.is_dirty() {
@@ -292,6 +296,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
             if stock_settings_page.is_dirty() {
                 unsaved.push("Stock Settings");
             }
+            unsaved.extend(setup_for_logout.unsaved());
             if unsaved.is_empty() {
                 return on_logout();
             }

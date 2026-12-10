@@ -10,15 +10,22 @@ pub mod nav;
 pub mod product;
 pub mod quantity;
 pub mod item_group_form;
+pub mod escpos;
 pub mod pack_form;
+pub mod print_layout;
+pub mod receipt_format;
+pub mod printer_check;
+pub mod printer_profiles;
 pub mod packaging;
 pub mod product_edit;
 pub mod quick_keys;
 pub mod repo;
 pub mod setup;
+pub mod setup_settings;
 pub mod stock;
 pub mod stock_settings;
 pub mod user;
+pub mod user_admin;
 
 pub use auth::{check_session_gate, new_password_hash, verify_password, AuthError, AuthService};
 pub use repo::{Business, BusinessInfo, ConfigRepository, SessionRepository, StorageError, UserRepository};
@@ -41,6 +48,13 @@ pub use case_pricing::{
 pub use item_group_form::{
     form_hint, kind_word, markup_price, move_question, parse_group_cost, price_working, save_confirm_text, saved_summary, ChangeNotes, GroupDetail,
     GroupMember, GroupSave, GroupSaved, GroupSlot, Groupable,
+};
+pub use setup_settings::{
+    fmt_amount, one_line, parse_quick_amounts, save_pairs, BusinessDetails, CashDrawer, CashierPermissions, CheckoutAppearance, TaxCurrency, BUSINESS_TEXT_MAX,
+    DEFAULT_QUICK_AMOUNTS, THEMES,
+};
+pub use user_admin::{
+    delete_question, filter_users, is_only_active_manager, UserAdminRepository, UserEdit, UserForm, ONLY_MANAGER_CANNOT_DELETE,
 };
 pub use quantity::{cases_and_loose, clean_qty, fmt_qty, parse_decimal_qty, QTY_DECIMALS};
 pub use pack_form::{case_preview, ean13_check_digit, format_cost, free_in_store_barcode, in_store_barcode, join_question, single_preview};

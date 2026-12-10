@@ -65,6 +65,11 @@ pub struct UsersDb {
 }
 
 impl UsersDb {
+    #[cfg(test)]
+    pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
+        f(&self.conn.lock().unwrap())
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         Self::init(Connection::open(path).map_err(storage)?)
     }
@@ -76,6 +81,15 @@ impl UsersDb {
     fn init(conn: Connection) -> Result<Self, StorageError> {
         configure(&conn)?;
         conn.execute_batch(USERS_SCHEMA).map_err(storage)?;
+        // "Deleted" accounts are archived, not removed. This column is the Rust app's own; the Python
+        // app and the archive tool simply do not know it (an archived account is also inactive).
+        let has_deleted_at = conn
+            .prepare("PRAGMA table_info(users)")
+            .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(1)).map(|rows| rows.filter_map(Result::ok).any(|n| n == "deleted_at")))
+            .map_err(storage)?;
+        if !has_deleted_at {
+            conn.execute("ALTER TABLE users ADD COLUMN deleted_at TEXT DEFAULT NULL", []).map_err(storage)?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -166,6 +180,134 @@ impl UserRepository for UsersDb {
         .map_err(storage)?;
         Ok(conn.last_insert_rowid())
     }
+}
+
+impl pos_core::UserAdminRepository for UsersDb {
+    fn list_users(&self) -> Result<Vec<User>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let mut stmt = conn
+            .prepare("SELECT id, full_name, username, role, is_active FROM users WHERE deleted_at IS NULL ORDER BY role, full_name COLLATE NOCASE")
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)))
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)?;
+        rows.into_iter()
+            .map(|(id, full_name, username, role, active)| Ok(User { id, full_name, username, role: role.parse::<Role>().map_err(StorageError)?, is_active: active != 0 }))
+            .collect()
+    }
+
+    fn get_user(&self, id: i64) -> Result<Option<User>, StorageError> {
+        Ok(pos_core::UserAdminRepository::list_users(self)?.into_iter().find(|u| u.id == id))
+    }
+
+    fn add_user(&self, full_name: &str, username: &str, password_hash: &str, role: Role, active: bool) -> Result<i64, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.execute(
+            "INSERT INTO users (full_name, username, password_hash, role, is_active) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![full_name.trim().to_uppercase(), username.trim().to_uppercase(), password_hash, role.as_str(), i64::from(active)],
+        )
+        .map_err(user_error)?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    fn update_user(&self, id: i64, e: &pos_core::UserEdit) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let n = match &e.password_hash {
+            Some(hash) => conn.execute(
+                "UPDATE users SET full_name = ?1, username = ?2, password_hash = ?3, role = ?4, is_active = ?5,
+                                  updated_at = datetime('now', 'localtime') WHERE id = ?6",
+                params![e.full_name.trim().to_uppercase(), e.username.trim().to_uppercase(), hash, e.role.as_str(), i64::from(e.is_active), id],
+            ),
+            None => conn.execute(
+                "UPDATE users SET full_name = ?1, username = ?2, role = ?3, is_active = ?4,
+                                  updated_at = datetime('now', 'localtime') WHERE id = ?5",
+                params![e.full_name.trim().to_uppercase(), e.username.trim().to_uppercase(), e.role.as_str(), i64::from(e.is_active), id],
+            ),
+        }
+        .map_err(user_error)?;
+        Ok(n > 0)
+    }
+
+    fn count_active_managers(&self, exclude_id: Option<i64>) -> Result<u64, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE role = 'manager' AND is_active = 1 AND deleted_at IS NULL AND id != ?1",
+            [exclude_id.unwrap_or(-1)],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n as u64)
+        .map_err(storage)
+    }
+
+    fn history_of(&self, id: i64) -> Result<Vec<String>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        history_in(&conn, id)
+    }
+
+    fn delete_user(&self, id: i64) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        // Archive, never remove: removing would cascade away the account's sessions and blank who
+        // opened, closed or authorised others. The username gets the id appended so it can be used
+        // again (it is unique), and the password is cleared so nobody can log in as it.
+        conn.execute(
+            "UPDATE users SET is_active = 0, password_hash = '', username = username || '~' || id,
+                              deleted_at = datetime('now', 'localtime'), updated_at = datetime('now', 'localtime')
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+        )
+        .map(|n| n > 0)
+        .map_err(storage)
+    }
+}
+
+/// Everything in the users database that points at this account. Found from the schema (every
+/// foreign key to `users`), so the cash-log, paid-out and drawer tables the Python app adds are
+/// covered without naming them here.
+fn history_in(conn: &Connection, id: i64) -> Result<Vec<String>, StorageError> {
+    let tables: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map_err(storage)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(storage)?.collect::<Result<Vec<String>, _>>().map_err(storage)?;
+        rows
+    };
+    let mut found: Vec<String> = Vec::new();
+    for table in tables.iter().filter(|t| t.as_str() != "users") {
+        let columns: Vec<String> = {
+            let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list(\"{table}\")")).map_err(storage)?;
+            // columns: id, seq, table, from, to, on_update, on_delete, match
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)?;
+            rows.into_iter().filter(|(to, _)| to == "users").map(|(_, from)| from).collect()
+        };
+        for col in columns {
+            let used: Option<i64> = conn.query_row(&format!("SELECT 1 FROM \"{table}\" WHERE \"{col}\" = ?1 LIMIT 1"), [id], |r| r.get(0)).optional().map_err(storage)?;
+            if used.is_some() {
+                let label = match table.as_str() {
+                    "sessions" => "cashier sessions".to_string(),
+                    "session_cash_log" => "cash float and count changes".to_string(),
+                    "session_paid_outs" => "paid-outs and safe drops".to_string(),
+                    "drawer_opens" => "no-sale drawer opens".to_string(),
+                    other => other.replace('_', " "),
+                };
+                if !found.contains(&label) {
+                    found.push(label);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A taken username is the one mistake a person can make here, so say it plainly.
+fn user_error(e: rusqlite::Error) -> StorageError {
+    if e.to_string().contains("UNIQUE constraint failed: users.username") {
+        return StorageError("That username is already taken.".to_string());
+    }
+    storage(e)
 }
 
 impl SessionRepository for UsersDb {
@@ -301,6 +443,44 @@ impl ConfigRepository for ConfigDb {
         Ok(Business { name: name.unwrap_or_default(), subtitle })
     }
 
+    fn business_details(&self) -> Result<pos_core::BusinessDetails, StorageError> {
+        let subtitle = self.get("business_subtitle")?.unwrap_or_default();
+        let conn = self.conn.lock().map_err(storage)?;
+        let row = conn
+            .query_row("SELECT name, address, phone, email, tax_id, receipt_footer FROM business WHERE id = 1", [], |r| {
+                Ok(pos_core::BusinessDetails {
+                    name: r.get(0)?,
+                    subtitle: String::new(),
+                    address: r.get(1)?,
+                    phone: r.get(2)?,
+                    email: r.get(3)?,
+                    tax_id: r.get(4)?,
+                    receipt_footer: r.get(5)?,
+                })
+            })
+            .optional()
+            .map_err(storage)?;
+        Ok(pos_core::BusinessDetails { subtitle, ..row.unwrap_or_default() })
+    }
+
+    fn save_business_details(&self, d: &pos_core::BusinessDetails) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        tx.execute("INSERT OR IGNORE INTO business (id) VALUES (1)", []).map_err(storage)?;
+        tx.execute(
+            "UPDATE business SET name = ?1, address = ?2, phone = ?3, email = ?4, tax_id = ?5, receipt_footer = ?6 WHERE id = 1",
+            params![d.name, d.address, d.phone, d.email, d.tax_id, d.receipt_footer],
+        )
+        .map_err(storage)?;
+        // the second line lives in settings, not in the business table (as in Python)
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES ('business_subtitle', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [&d.subtitle],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
     fn apply_setup(
         &self,
         business: &BusinessInfo,
@@ -342,6 +522,136 @@ impl ConfigRepository for ConfigDb {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn business_details_save_exactly_what_is_given_including_blank_fields() {
+        use pos_core::BusinessDetails;
+        let db = ConfigDb::open_in_memory().unwrap();
+        let full = BusinessDetails {
+            name: "JOHN'S\nSUPERMARKET".into(),
+            subtitle: "PORTMORE BRANCH".into(),
+            address: "12 MAIN STREET\nPORTMORE".into(),
+            phone: "876-555-0100".into(),
+            email: "me@shop.com".into(),
+            tax_id: "ABC123".into(),
+            receipt_footer: "THANKS!".into(),
+        };
+        db.save_business_details(&full).unwrap();
+        assert_eq!(db.business_details().unwrap(), full);
+        assert_eq!(db.business().unwrap().subtitle, "PORTMORE BRANCH");
+        // the page can clear a field (unlike the first-run wizard, which keeps what is there)
+        let cleared = BusinessDetails { phone: String::new(), email: String::new(), subtitle: String::new(), ..full.clone() };
+        db.save_business_details(&cleared).unwrap();
+        assert_eq!(db.business_details().unwrap(), cleared);
+        assert_eq!(db.get_float("nothing here", 1.5).unwrap(), 1.5);
+        db.set("some number", "0.165").unwrap();
+        assert_eq!(db.get_float("some number", 0.0).unwrap(), 0.165);
+        db.set("some number", "abc").unwrap();
+        assert_eq!(db.get_float("some number", 2.0).unwrap(), 2.0);
+    }
+
+    #[test]
+    fn users_are_added_edited_listed_and_deleted_with_the_manager_count_kept() {
+        use pos_core::{Role, UserAdminRepository, UserEdit};
+        let db = UsersDb::open_in_memory().unwrap();
+        let m = db.add_user(" omar brown ", " obrown ", "HASH-M", Role::Manager, true).unwrap();
+        let c = db.add_user("jane smith", "jane", "HASH-C", Role::Cashier, true).unwrap();
+        let s = db.add_user("ana smith", "ana", "HASH-S", Role::Supervisor, false).unwrap();
+        // stored upper case; listed by role then name
+        let all = db.list_users().unwrap();
+        assert_eq!(all.iter().map(|u| (u.username.as_str(), u.role, u.is_active)).collect::<Vec<_>>(), [("JANE", Role::Cashier, true), ("OBROWN", Role::Manager, true), ("ANA", Role::Supervisor, false)]);
+        assert_eq!(db.get_user(m).unwrap().unwrap().full_name, "OMAR BROWN");
+        // the username is unique in any letter case, and the message says so
+        assert_eq!(db.add_user("x", "Jane", "H", Role::Cashier, true).unwrap_err().to_string(), "That username is already taken.");
+        let clash = UserEdit { full_name: "JANE".into(), username: "ana".into(), password_hash: None, role: Role::Cashier, is_active: true };
+        assert_eq!(db.update_user(c, &clash).unwrap_err().to_string(), "That username is already taken.");
+        // an edit without a password leaves the stored hash alone; with one it replaces it
+        let keep = UserEdit { full_name: "jane q smith".into(), username: "jane".into(), password_hash: None, role: Role::Supervisor, is_active: true };
+        assert!(db.update_user(c, &keep).unwrap());
+        let rec = pos_core::UserRepository::find_by_username(&db, "jane").unwrap().unwrap();
+        assert_eq!((rec.password_hash.as_str(), rec.user.role, rec.user.full_name.as_str()), ("HASH-C", Role::Supervisor, "JANE Q SMITH"));
+        assert!(db.update_user(c, &UserEdit { password_hash: Some("NEW".into()), ..keep.clone() }).unwrap());
+        assert_eq!(pos_core::UserRepository::find_by_username(&db, "JANE").unwrap().unwrap().password_hash, "NEW");
+        // the manager count leaves one account out, and only counts active managers
+        assert_eq!(db.count_active_managers(None).unwrap(), 1);
+        assert_eq!(db.count_active_managers(Some(m)).unwrap(), 0);
+        let m2 = db.add_user("second", "second", "H", Role::Manager, false).unwrap();
+        assert_eq!(db.count_active_managers(Some(m)).unwrap(), 0, "an inactive manager does not count");
+        assert!(pos_core::is_only_active_manager(&db, &db.get_user(m).unwrap().unwrap()).unwrap());
+        assert!(!pos_core::is_only_active_manager(&db, &db.get_user(m2).unwrap().unwrap()).unwrap(), "an inactive account is never 'the only active manager'");
+        // delete
+        assert!(db.delete_user(s).unwrap());
+        assert!(!db.delete_user(s).unwrap());
+        assert!(db.get_user(s).unwrap().is_none());
+    }
+
+    #[test]
+    fn deleting_an_account_archives_it_so_every_history_stays_readable() {
+        use pos_core::{Role, UserAdminRepository, UserRepository};
+        let db = UsersDb::open_in_memory().unwrap();
+        let sup = db.add_user("sue supervisor", "sue", "H", Role::Supervisor, true).unwrap();
+        let cashier = db.add_user("cara cashier", "cara", "HASH", Role::Cashier, true).unwrap();
+        db.with_conn(|c| {
+            // the Python app's extra tables (the Rust app does not create them yet)
+            c.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_paid_outs (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                     amount REAL, recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL);",
+            )
+            .unwrap();
+            c.execute("INSERT INTO sessions (user_id, opened_by, closed_by, status, total_sales) VALUES (?1, ?2, ?2, 'closed', 1250.0)", [cashier, sup]).unwrap();
+            c.execute("INSERT INTO session_paid_outs (session_id, amount, recorded_by) VALUES (1, 20.0, ?1)", [sup]).unwrap();
+        });
+        assert_eq!(db.history_of(cashier).unwrap(), ["cashier sessions"]);
+        assert_eq!(db.history_of(sup).unwrap(), ["cashier sessions", "paid-outs and safe drops"]);
+
+        // delete the supervisor, then the cashier: nothing in the history changes
+        assert!(db.delete_user(sup).unwrap());
+        assert!(db.delete_user(cashier).unwrap());
+        assert!(!db.delete_user(cashier).unwrap(), "a second delete does nothing");
+        let rows: (i64, Option<i64>, Option<i64>, f64) = db.with_conn(|c| c.query_row("SELECT user_id, opened_by, closed_by, total_sales FROM sessions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap());
+        assert_eq!(rows, (cashier, Some(sup), Some(sup), 1250.0), "the session and who opened and closed it are all still there");
+        assert_eq!(db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM session_paid_outs", [], |r| r.get::<_, i64>(0)).unwrap()), 1);
+        // names stay readable wherever a history shows them
+        assert_eq!(pos_core::UserRepository::full_names(&db, &[sup, cashier]).unwrap(), [(sup, "SUE SUPERVISOR".to_string()), (cashier, "CARA CASHIER".to_string())]);
+        // gone from the list, not countable as a manager, and no way to log in
+        assert!(db.list_users().unwrap().is_empty());
+        assert!(db.get_user(cashier).unwrap().is_none());
+        let rec = db.find_by_username("CARA~2").unwrap().unwrap();
+        assert!(!rec.user.is_active && rec.password_hash.is_empty() && !pos_core::verify_password("HASH", &rec.password_hash));
+        assert!(db.find_by_username("cara").unwrap().is_none(), "the real username is free");
+        // so the username can be used again by someone new, who has none of the old history
+        let new = db.add_user("new cara", "cara", "H2", Role::Cashier, true).unwrap();
+        assert_ne!(new, cashier);
+        assert!(db.history_of(new).unwrap().is_empty());
+        assert_eq!(db.list_users().unwrap().len(), 1);
+        // an archived manager no longer counts as one
+        let m = db.add_user("m", "m", "H", Role::Manager, true).unwrap();
+        assert_eq!(db.count_active_managers(None).unwrap(), 1);
+        db.delete_user(m).unwrap();
+        assert_eq!(db.count_active_managers(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_existing_users_database_without_the_archive_column_is_upgraded_on_open() {
+        let dir = std::env::temp_dir().join(format!("posrs-users-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("users.db");
+        let _ = std::fs::remove_file(&path);
+        // a users.db as the Python app made it: no deleted_at
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(USERS_SCHEMA).unwrap();
+            c.execute("INSERT INTO users (full_name, username, password_hash, role) VALUES ('OLD', 'OLD', 'salt:hash', 'cashier')", []).unwrap();
+        }
+        let db = UsersDb::open(&path).unwrap();
+        use pos_core::UserAdminRepository;
+        assert_eq!(db.list_users().unwrap().len(), 1);
+        assert!(db.delete_user(1).unwrap());
+        assert!(db.list_users().unwrap().is_empty());
+        drop(db);
+        UsersDb::open(&path).unwrap(); // opening again does not try to add the column twice
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn stock_settings_round_trip_and_read_what_python_wrote() {

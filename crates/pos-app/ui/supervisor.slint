@@ -7,6 +7,8 @@ import { GroupsPage, MarkupRowData, LevelRowData } from "groups_page.slint";
 import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
 import { GroupForm, GroupFormRow } from "group_form.slint";
 import { StockSettingsPage } from "stock_settings_page.slint";
+import { UsersPage, UserDialog, UsersState } from "users_page.slint";
+import { BusinessPage, TaxPage, CheckoutPage, DrawerPage, PermissionsPage } from "setup_pages.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
 
@@ -760,7 +762,31 @@ export component SupervisorWindow inherits Window {
                 edited => { root.ss-edited(); }
                 save => { root.ss-save(); }
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings")) : Rectangle {
+            if root.current-page == "users" && root.page-built : UsersPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "business" && root.page-built : BusinessPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "tax" && root.page-built : TaxPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "checkout" && root.page-built : CheckoutPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "cashdrawer" && root.page-built : DrawerPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "permissions" && root.page-built : PermissionsPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;
@@ -787,6 +813,11 @@ export component SupervisorWindow inherits Window {
                 }
             }
         }
+    }
+
+    if UsersState.dialog-open : UserDialog {
+        width: parent.width;
+        height: parent.height;
     }
 
     if root.gf-open : GroupForm {
