@@ -13,6 +13,7 @@ pub mod item_group_form;
 pub mod escpos;
 pub mod pack_form;
 pub mod print_layout;
+pub mod receipt_format;
 pub mod printer_check;
 pub mod printer_profiles;
 pub mod packaging;

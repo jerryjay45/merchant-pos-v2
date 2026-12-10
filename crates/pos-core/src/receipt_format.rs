@@ -1,0 +1,953 @@
+//! Receipt text: a sale, a void, a refund and the session reports (X-report, Z-report, product and
+//! summary reports) as a list of styled lines, ready for the ESC/POS builder. A port of the Python
+//! `utils/receipt_formatter.py`, line for line (`tests/receipt_golden.rs` checks it against the
+//! Python output). Pure formatting: no printing, no database.
+//!
+//! Differences from Python, all deliberate:
+//!  * the GCT label on a sale receipt shows the rate you pass in; Python prints "16.5%" whatever the
+//!    configured rate is;
+//!  * "now" (void, refund and report timestamps) is passed in, so a reprint can be tested and the
+//!    caller decides the clock.
+
+use crate::{
+    escpos::{Line, LineKind},
+    print_layout::Layout,
+    quantity::fmt_qty,
+};
+
+// ───────────────────────────── the data a receipt is made from ─────────────────────────────
+
+/// The business details printed at the top.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Biz {
+    pub name: String,
+    pub subtitle: String,
+    pub address: String,
+    pub phone: String,
+    pub tax_id: String,
+    /// None = the default "Thank you for your business!"; "" prints one blank line.
+    pub receipt_footer: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SaleItem {
+    pub product_name: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+    pub gct_amount: f64,
+    pub line_total: f64,
+    pub discount_amount: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Receipt {
+    pub receipt_number: String,
+    /// As stored: "2026-10-16 10:30:00".
+    pub created_at: String,
+    pub payment_method: String,
+    pub cashier_name: Option<String>,
+    pub items: Vec<SaleItem>,
+    pub subtotal: f64,
+    pub gct_amount: f64,
+    pub discount_amount: f64,
+    pub total: f64,
+    pub cash_tendered: f64,
+    pub change_given: f64,
+    pub card_amount: f64,
+    /// "completed", "voided" or "refunded".
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionInfo {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    pub cashier_seq: Option<i64>,
+    pub status: String,
+    pub opened_at: String,
+    pub closed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionTotals {
+    pub transaction_count: i64,
+    pub voided_count: i64,
+    pub refunded_count: i64,
+    pub total_sales: f64,
+    pub total_gct: f64,
+    pub total_discount: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupTotal {
+    pub group_name: String,
+    pub item_count: f64,
+    pub total_sales: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VoidedReceipt {
+    pub receipt_number: String,
+    pub created_at: String,
+    pub total: f64,
+    pub reason: Option<String>,
+}
+
+/// The cash-drawer figures of a session (float + cash sales - refunds = expected).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CashSummary {
+    pub float: f64,
+    pub cash_sales: f64,
+    pub cash_refunds: f64,
+    pub paid_outs: f64,
+    pub safe_drops: f64,
+    pub is_open: bool,
+    pub expected: f64,
+    pub counted: Option<f64>,
+    pub pending: bool,
+    /// Counting at close is switched on (Setup > Cash Drawer).
+    pub count_on: bool,
+    pub variance: f64,
+    pub counted_by: Option<String>,
+    pub no_sale_opens: i64,
+}
+
+/// Which session report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportType {
+    /// Interim totals for a session still open.
+    X,
+    /// Line items + product totals + group totals.
+    Full,
+    /// Product totals only.
+    Products,
+    /// Totals only.
+    Summary,
+}
+
+impl ReportType {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "x" => Self::X,
+            "full" => Self::Full,
+            "products" => Self::Products,
+            _ => Self::Summary,
+        }
+    }
+}
+
+// ───────────────────────────── text helpers (Python semantics) ─────────────────────────────
+
+fn len(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn slice(s: &str, from: usize, to: usize) -> String {
+    s.chars().skip(from).take(to.saturating_sub(from)).collect()
+}
+
+fn lstrip(s: &str) -> &str {
+    s.trim_start()
+}
+
+/// Python's `str.center`: the extra column of an odd margin goes on the left when the width is odd.
+fn center(text: &str, width: usize) -> String {
+    let n = len(text);
+    if n >= width {
+        return text.to_string();
+    }
+    let marg = width - n;
+    let left = marg / 2 + (marg & width & 1);
+    format!("{}{}{}", " ".repeat(left), text, " ".repeat(marg - left))
+}
+
+fn rjust(text: &str, width: usize) -> String {
+    let n = len(text);
+    if n >= width { text.to_string() } else { format!("{}{}", " ".repeat(width - n), text) }
+}
+
+fn div(width: usize, ch: char) -> String {
+    ch.to_string().repeat(width)
+}
+
+/// A left-aligned label with a right-aligned value on one line.
+fn right(label: &str, value: &str, width: usize) -> String {
+    let space = width as i64 - len(label) as i64 - len(value) as i64;
+    format!("{label}{}{value}", " ".repeat(space.max(1) as usize))
+}
+
+/// Python's `str.splitlines()` (the line breaks it knows, none of them kept).
+fn splitlines(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(std::mem::take(&mut cur));
+            }
+            '\n' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Word-wrap to `width`, with `indent` on continuation lines. (Python's quirk is kept: once a second
+/// word is added to an indented continuation line, the indent is stripped again.)
+fn wrap(text: &str, width: usize, indent: usize) -> Vec<String> {
+    let prefix = " ".repeat(indent);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if len(&line) + len(word) + usize::from(!line.is_empty()) <= width {
+            line = lstrip(&format!("{line} {word}")).to_string();
+        } else {
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            line = format!("{prefix}{word}");
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    if lines.is_empty() { vec![String::new()] } else { lines }
+}
+
+/// Word-wrap, then split any single word that is still too long, so nothing runs past the paper.
+fn wrap_hard(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in wrap(&joined, width, 0) {
+        let mut part = part;
+        while len(&part) > width {
+            out.push(slice(&part, 0, width));
+            part = slice(&part, width, len(&part));
+        }
+        out.push(part);
+    }
+    out
+}
+
+/// Spaces inside "(...)" are kept together while wrapping (Python marks them with a NUL).
+fn keep_parens(label: &str) -> String {
+    let chars: Vec<char> = label.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '(' {
+            if let Some(close) = chars[i + 1..].iter().position(|c| *c == ')') {
+                out.push('(');
+                for c in &chars[i + 1..i + 1 + close] {
+                    out.push(if *c == ' ' { '\0' } else { *c });
+                }
+                out.push(')');
+                i += close + 2;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn line(text: impl Into<String>, kind: LineKind) -> Line {
+    Line::new(text, kind)
+}
+
+fn normal(text: impl Into<String>) -> Line {
+    Line::new(text, LineKind::Normal)
+}
+
+/// A label on the left and a value on the right, for rows where either can be long (a person's name,
+/// a group name with its item count). If both fit it is exactly `right`; if not, nothing is cut: the
+/// label goes on its own line(s) and the value right-aligned on the line below.
+fn right_rows(label: &str, value: &str, width: usize, kind: LineKind) -> Vec<Line> {
+    if len(label) + 1 + len(value) <= width {
+        return vec![line(right(label, value, width), kind)];
+    }
+    let indent = " ".repeat(len(label) - len(lstrip(label)));
+    let kept = keep_parens(label.trim());
+    let mut rows: Vec<Line> = wrap_hard(&kept, 8.max(width.saturating_sub(len(&indent))))
+        .into_iter()
+        .map(|part| line(format!("{indent}{}", part.replace('\0', " ")), kind.clone()))
+        .collect();
+    rows.extend(wrap_hard(value, width).into_iter().map(|part| line(rjust(&part, width), kind.clone())));
+    rows
+}
+
+fn item_value_cols(width: usize) -> (usize, usize, usize, usize) {
+    let qty_w = 4;
+    let remaining = 3.max(width as i64 - qty_w as i64) as usize;
+    let price_w = remaining / 3;
+    let gct_w = remaining / 3;
+    (qty_w, price_w, gct_w, remaining - price_w - gct_w)
+}
+
+/// `$1,258.00`, with a thousands separator (a price in the thousands is easy to misread without one).
+pub fn cur(amount: f64, symbol: &str) -> String {
+    let body = |a: f64| {
+        let s = format!("{a:.2}");
+        let (int, frac) = s.split_once('.').unwrap_or((&s, "00"));
+        let mut grouped = String::new();
+        for (i, c) in int.chars().enumerate() {
+            if i > 0 && (int.len() - i) % 3 == 0 {
+                grouped.push(',');
+            }
+            grouped.push(c);
+        }
+        format!("{grouped}.{frac}")
+    };
+    if amount < 0.0 { format!("-{symbol}{}", body(-amount)) } else { format!("{symbol}{}", body(amount)) }
+}
+
+/// Indent of a product's name in the Z-report's product rows.
+const ROW_INDENT: usize = 4;
+
+/// The lines for one product in a Z-report: its full name (wrapped, never cut), then a line with the
+/// quantity on the left and the total on the right.
+fn item_rows(name: &str, qty: f64, total: &str, width: usize) -> Vec<String> {
+    let qty_str = fmt_qty(qty);
+    let indent = " ".repeat(ROW_INDENT);
+    let avail = 8.max(width.saturating_sub(ROW_INDENT));
+    let mut out: Vec<String> = wrap_hard(name, avail).into_iter().map(|p| format!("{indent}{p}")).collect();
+    let pad = (2 * ROW_INDENT).min((width as i64 - len(&qty_str) as i64 - 1 - len(total) as i64 - 1).max(0) as usize);
+    out.push(right(&format!("{}{qty_str}x", " ".repeat(pad)), total, width));
+    out
+}
+
+fn item_cells(item: &SaleItem, currency: &str) -> [String; 4] {
+    [fmt_qty(item.quantity), cur(item.unit_price, currency), cur(item.gct_amount, currency), cur(item.line_total, currency)]
+}
+
+/// Does every value (and its column header) fit its column with a space in front of it?
+fn values_fit(cells: &[[String; 4]], widths: [usize; 4]) -> bool {
+    for (col, (head, width)) in ["Qty", "Price", "GCT", "Total"].iter().zip(widths).enumerate() {
+        let longest = cells.iter().map(|c| len(&c[col])).chain(std::iter::once(len(head))).max().unwrap_or(0);
+        if longest + 1 > width {
+            return false;
+        }
+    }
+    true
+}
+
+fn items_section(items: &[SaleItem], currency: &str, w: usize) -> Vec<Line> {
+    let (qty_w, price_w, gct_w, total_w) = item_value_cols(w);
+    let cells: Vec<[String; 4]> = items.iter().map(|i| item_cells(i, currency)).collect();
+    let table = values_fit(&cells, [qty_w, price_w, gct_w, total_w]);
+    let mut lines = Vec::new();
+    if table {
+        lines.push(normal(format!("{:>qty_w$}{:>price_w$}{:>gct_w$}{:>total_w$}", "Qty", "Price", "GCT", "Total")));
+    } else {
+        lines.push(normal(right("  Qty x Price", "Total", w)));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    for (item, [qty, price, gct, total]) in items.iter().zip(&cells) {
+        for l in wrap(&item.product_name, w, 2) {
+            lines.push(normal(l));
+        }
+        if table {
+            lines.push(normal(format!("{qty:>qty_w$}{price:>price_w$}{gct:>gct_w$}{total:>total_w$}")));
+        } else {
+            let left = format!("  {qty} x {price}");
+            if len(&left) + 1 + len(total) <= w {
+                lines.push(normal(right(&left, total, w)));
+            } else {
+                // absurdly large amounts: the total on its own line
+                lines.push(normal(left));
+                lines.push(normal(right("  Total:", total, w)));
+            }
+            if item.gct_amount > 0.0 {
+                lines.push(normal(right("  GCT:", gct, w)));
+            }
+        }
+        if item.discount_amount > 0.0 {
+            lines.push(normal(right("  Discount:", &format!("-{}", cur(item.discount_amount, currency)), w)));
+        }
+    }
+    lines
+}
+
+// ───────────────────────────── dates ─────────────────────────────
+
+fn two(s: &str) -> Option<u32> {
+    (s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
+}
+
+/// `2026-10-16 10:30:00` -> `16/10/2026 10:30`. Text that is not a date prints its first 16 characters.
+pub fn ts(dt: &str) -> String {
+    parse_ts(dt).unwrap_or_else(|| slice(dt, 0, 16))
+}
+
+fn parse_ts(dt: &str) -> Option<String> {
+    let b = dt.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' || !dt.is_char_boundary(10) {
+        return None;
+    }
+    let year: u32 = (dt[0..4].bytes().all(|c| c.is_ascii_digit())).then(|| dt[0..4].parse().ok()).flatten()?;
+    let (month, day) = (two(&dt[5..7])?, two(&dt[8..10])?);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + u32::from(leap),
+        _ => return None,
+    };
+    if year == 0 || day == 0 || day > days {
+        return None;
+    }
+    let rest = &dt[10..];
+    let (hour, minute) = if rest.is_empty() {
+        (0, 0)
+    } else {
+        let mut chars = rest.chars();
+        let sep = chars.next()?;
+        if sep != ' ' && sep != 'T' {
+            return None;
+        }
+        let t = chars.as_str();
+        // HH[:MM[:SS[.ffffff]]] then an optional Z or +HH:MM offset
+        let t = t.trim_end_matches('Z');
+        let t = match t.rfind(['+', '-']) {
+            Some(i) if i >= 2 => &t[..i],
+            _ => t,
+        };
+        let mut parts = t.split(':');
+        let h = two(parts.next()?)?;
+        let m = match parts.next() {
+            Some(m) => two(m)?,
+            None => 0,
+        };
+        if let Some(sec) = parts.next() {
+            let (whole, frac) = sec.split_once('.').unwrap_or((sec, ""));
+            two(whole).filter(|s| *s < 60)?;
+            if !frac.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+        }
+        if h > 23 || m > 59 {
+            return None;
+        }
+        (h, m)
+    };
+    Some(format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}"))
+}
+
+// ───────────────────────────── header and footer ─────────────────────────────
+
+/// The business name as centred lines. Each line the user typed is its own printed line, and one
+/// that is too long wraps instead of running past the paper. In double-width size every character
+/// takes two columns, so a line only has HALF the width.
+fn name_lines(name: &str, width: usize, double: bool) -> Vec<String> {
+    let avail = if double { 8.max(width / 2) } else { width };
+    let mut out = Vec::new();
+    for raw in splitlines(name) {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let parts = if double || len(raw) > avail { wrap_hard(raw, avail) } else { vec![raw.to_string()] };
+        out.extend(parts.iter().map(|l| center(l, avail)));
+    }
+    if out.is_empty() { vec![center("", avail)] } else { out }
+}
+
+fn header(biz: &Biz, width: usize, lay: &Layout) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let double = lay.escpos && lay.heading_size == "double";
+    for l in name_lines(&biz.name, width, double) {
+        lines.push(line(l, LineKind::BizName));
+    }
+    // optional second line (a branch or tagline), in regular type so it reads smaller than the name
+    let subtitle = biz.subtitle.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !subtitle.is_empty() {
+        for l in wrap_hard(&subtitle, width) {
+            lines.push(normal(center(&l, width)));
+        }
+    }
+    if lay.show_address && !biz.address.is_empty() {
+        // one typed line = one printed line (a long one wraps); blank lines are ignored
+        for raw in splitlines(&biz.address) {
+            if !raw.trim().is_empty() {
+                for l in wrap_hard(&raw, width) {
+                    lines.push(normal(center(&l, width)));
+                }
+            }
+        }
+    }
+    if lay.show_phone && !biz.phone.is_empty() {
+        lines.push(normal(center(&format!("Tel: {}", biz.phone), width)));
+    }
+    if lay.show_trn && !biz.tax_id.is_empty() {
+        lines.push(normal(center(&format!("TRN: {}", biz.tax_id), width)));
+    }
+    for extra in &lay.header_extra {
+        for l in wrap(extra, width, 0) {
+            lines.push(normal(center(&l, width)));
+        }
+    }
+    lines.push(line(div(width, '-'), LineKind::Div));
+    lines
+}
+
+fn footer(biz: &Biz, width: usize, lay: &Layout) -> Vec<Line> {
+    let mut lines = vec![line(div(width, '-'), LineKind::Div)];
+    let msg = biz.receipt_footer.as_deref().unwrap_or("Thank you for your business!");
+    for chunk in msg.split('\n') {
+        for l in wrap(chunk, width, 0) {
+            lines.push(normal(center(&l, width)));
+        }
+    }
+    for extra in &lay.footer_extra {
+        for l in wrap(extra, width, 0) {
+            lines.push(normal(center(&l, width)));
+        }
+    }
+    // two blank lines of paper feed, replaced by the "feed lines" setting (`finalize_lines`)
+    lines.push(normal(""));
+    lines.push(normal(""));
+    lines
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+}
+
+/// Prints `15` for 15.0 and `16.5` for 16.5 (the GCT rate in the label).
+fn rate_text(pct: f64) -> String {
+    format!("{pct}")
+}
+
+// ───────────────────────────── sale, void, refund ─────────────────────────────
+
+/// A completed sale. `gct_rate_pct` is the GCT rate to print in the label ("GCT (16.5%):").
+pub fn format_sale_lines(r: &Receipt, biz: &Biz, currency: &str, width: usize, lay: &Layout, gct_rate_pct: f64) -> Vec<Line> {
+    let w = width;
+    let mut lines = header(biz, w, lay);
+    lines.push(normal(right("Receipt:", &r.receipt_number, w)));
+    lines.push(normal(right("Date:", &ts(&r.created_at), w)));
+    lines.push(normal(right("Method:", &capitalize(&r.payment_method), w)));
+    if let Some(cashier) = r.cashier_name.as_deref().filter(|c| !c.is_empty()) {
+        if lay.show_cashier {
+            lines.extend(right_rows("Cashier:", cashier, w, LineKind::Normal));
+        }
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.extend(items_section(&r.items, currency, w));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(right("Subtotal:", &cur(r.subtotal, currency), w)));
+    lines.push(normal(right(&format!("GCT ({}%):", rate_text(gct_rate_pct)), &cur(r.gct_amount, currency), w)));
+    if r.discount_amount > 0.0 {
+        lines.push(normal(right("Discount:", &format!("-{}", cur(r.discount_amount, currency)), w)));
+    }
+    lines.push(line(right("TOTAL:", &cur(r.total, currency), w), LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    match r.payment_method.as_str() {
+        "cash" => {
+            lines.push(normal(right("Cash Tendered:", &cur(r.cash_tendered, currency), w)));
+            if r.change_given > 0.0 {
+                lines.push(normal(right("Change:", &cur(r.change_given, currency), w)));
+            }
+        }
+        "card" => lines.push(normal(right("Card:", &cur(r.total, currency), w))),
+        "split" => {
+            if r.cash_tendered != 0.0 {
+                lines.push(normal(right("Cash:", &cur(r.cash_tendered, currency), w)));
+            }
+            if r.card_amount != 0.0 {
+                lines.push(normal(right("Card:", &cur(r.card_amount, currency), w)));
+            }
+            if r.change_given > 0.0 {
+                lines.push(normal(right("Change:", &cur(r.change_given, currency), w)));
+            }
+        }
+        _ => {}
+    }
+    lines.extend(footer(biz, w, lay));
+    lines
+}
+
+/// A void notice. `now` is the print time as `16/10/2026 15:10`.
+pub fn format_void_lines(r: &Receipt, biz: &Biz, voided_by: &str, reason: &str, currency: &str, width: usize, lay: &Layout, now: &str) -> Vec<Line> {
+    let w = width;
+    let mut lines = header(biz, w, lay);
+    lines.push(line(center("*** VOID ***", w), LineKind::Title));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(right("Original Receipt:", &r.receipt_number, w)));
+    lines.push(normal(right("Sale Date:", &ts(&r.created_at), w)));
+    lines.push(normal(right("Voided:", now, w)));
+    if !voided_by.is_empty() {
+        lines.extend(right_rows("Voided By:", voided_by, w, LineKind::Normal));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    if !reason.is_empty() {
+        lines.push(normal("Reason:"));
+        for l in wrap(reason, w, 2) {
+            lines.push(normal(l));
+        }
+        lines.push(normal(""));
+    }
+    lines.push(normal(right("Item", "Total", w)));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    for item in &r.items {
+        for l in wrap(&item.product_name, w, 0) {
+            lines.push(normal(l));
+        }
+        let total = cur(item.line_total, currency);
+        lines.push(normal(right(&format!("  x{}", fmt_qty(item.quantity)), &total, w)));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(right("Original Total:", &cur(r.total, currency), w)));
+    lines.push(line(right("Amount Voided:", &cur(r.total, currency), w), LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(line(center("THIS SALE HAS BEEN VOIDED", w), LineKind::Title));
+    lines.extend(footer(biz, w, lay));
+    lines
+}
+
+/// A refund receipt. `refund_type` is "full" or "partial".
+#[allow(clippy::too_many_arguments)]
+pub fn format_refund_lines(
+    r: &Receipt,
+    biz: &Biz,
+    refund_amount: f64,
+    refund_type: &str,
+    refunded_by: &str,
+    reason: &str,
+    currency: &str,
+    width: usize,
+    lay: &Layout,
+    now: &str,
+) -> Vec<Line> {
+    let w = width;
+    let mut lines = header(biz, w, lay);
+    let label = if refund_type == "full" { "*** FULL REFUND ***" } else { "*** PARTIAL REFUND ***" };
+    lines.push(line(center(label, w), LineKind::Title));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(right("Original Receipt:", &r.receipt_number, w)));
+    lines.push(normal(right("Sale Date:", &ts(&r.created_at), w)));
+    lines.push(normal(right("Refunded:", now, w)));
+    if !refunded_by.is_empty() {
+        lines.extend(right_rows("Refunded By:", refunded_by, w, LineKind::Normal));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    if !reason.is_empty() {
+        lines.push(normal("Reason:"));
+        for l in wrap(reason, w, 2) {
+            lines.push(normal(l));
+        }
+        lines.push(normal(""));
+    }
+    lines.push(normal(right("Original Total:", &cur(r.total, currency), w)));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(line(right("REFUND AMOUNT:", &cur(refund_amount, currency), w), LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(center("Please retain this receipt", w)));
+    lines.extend(footer(biz, w, lay));
+    lines
+}
+
+// ───────────────────────────── session reports ─────────────────────────────
+
+/// Quantity and money per product across every completed receipt, in first-seen order.
+fn compute_product_totals(receipts: &[Receipt]) -> Vec<(String, f64, f64)> {
+    let mut totals: Vec<(String, f64, f64)> = Vec::new();
+    for r in receipts.iter().filter(|r| r.status == "completed") {
+        for item in &r.items {
+            match totals.iter_mut().find(|(n, _, _)| *n == item.product_name) {
+                Some(t) => {
+                    t.1 = crate::quantity::clean_qty(t.1 + item.quantity);
+                    t.2 += item.line_total;
+                }
+                None => totals.push((item.product_name.clone(), crate::quantity::clean_qty(0.0 + item.quantity), item.line_total)),
+            }
+        }
+    }
+    totals
+}
+
+/// PRODUCT SUMMARY: best sellers (by money) first. Empty when there is nothing to show.
+fn product_summary_section(totals: &[(String, f64, f64)], currency: &str, w: usize) -> Vec<Line> {
+    if totals.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![line(center("PRODUCT SUMMARY", w), LineKind::Title), line(div(w, '-'), LineKind::Div)];
+    let mut sorted: Vec<&(String, f64, f64)> = totals.iter().collect();
+    // a stable sort, highest total first (Python's sorted(..., reverse=True) keeps equal items in order)
+    sorted.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    for (name, qty, total) in sorted {
+        for row in item_rows(name, *qty, &cur(*total, currency), w) {
+            lines.push(normal(row));
+        }
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines
+}
+
+fn signed(v: f64, currency: &str) -> String {
+    if v < 0.0 { format!("-{}", cur(v.abs(), currency)) } else { cur(v, currency) }
+}
+
+fn cash_drawer_section(c: &CashSummary, currency: &str, w: usize) -> Vec<Line> {
+    let mut lines = vec![line(center("CASH DRAWER", w), LineKind::Title), line(div(w, '-'), LineKind::Div)];
+    lines.push(normal(right("Opening float:", &cur(c.float, currency), w)));
+    lines.push(normal(right("Cash sales:", &cur(c.cash_sales, currency), w)));
+    if c.cash_refunds != 0.0 {
+        lines.push(normal(right("Cash refunds:", &signed(-c.cash_refunds, currency), w)));
+    }
+    if c.paid_outs != 0.0 {
+        lines.push(normal(right("Paid out:", &signed(-c.paid_outs, currency), w)));
+    }
+    if c.safe_drops != 0.0 {
+        lines.push(normal(right("Safe drops:", &signed(-c.safe_drops, currency), w)));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(line(right(if !c.is_open { "Expected cash:" } else { "Expected so far:" }, &cur(c.expected, currency), w), LineKind::Total));
+    match c.counted {
+        None => {
+            if c.count_on {
+                lines.push(normal(right("Counted cash:", if c.pending { "PENDING" } else { "-" }, w)));
+            }
+        }
+        Some(counted) => {
+            let v = c.variance;
+            lines.push(normal(right("Counted cash:", &cur(counted, currency), w)));
+            let verdict = if v == 0.0 {
+                "BALANCED".to_string()
+            } else if v > 0.0 {
+                format!("{} OVER", signed(v, currency))
+            } else {
+                format!("{} SHORT", signed(v, currency))
+            };
+            lines.push(line(right("Variance:", &verdict, w), LineKind::Total));
+            if let Some(by) = c.counted_by.as_deref().filter(|b| !b.is_empty()) {
+                lines.extend(right_rows("Counted by:", by, w, LineKind::Normal));
+            }
+        }
+    }
+    if c.no_sale_opens != 0 {
+        lines.push(normal(right("No-sale drawer opens:", &c.no_sale_opens.to_string(), w)));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines
+}
+
+/// The session number people see and print: `C02-0007` (the cashier's id and how many sessions that
+/// cashier has had). Sessions from before the per-cashier count use the old program-wide number.
+pub fn session_label(s: &SessionInfo) -> String {
+    let seq = s.cashier_seq.filter(|n| *n != 0).or(Some(s.id).filter(|n| *n != 0)).unwrap_or(0);
+    match s.user_id {
+        Some(uid) => format!("C{uid:02}-{seq:04}"),
+        None => format!("{seq:04}"),
+    }
+}
+
+/// Everything a session report is made from.
+pub struct SessionReport<'a> {
+    pub session: &'a SessionInfo,
+    pub totals: &'a SessionTotals,
+    pub cashier_name: &'a str,
+    pub biz: &'a Biz,
+    pub opened_by: &'a str,
+    pub closed_by: &'a str,
+    pub currency: &'a str,
+    pub report_type: ReportType,
+    pub group_totals: &'a [GroupTotal],
+    pub voided_receipts: &'a [VoidedReceipt],
+    pub all_receipts: &'a [Receipt],
+    pub width: usize,
+    pub cash: Option<&'a CashSummary>,
+    pub layout: &'a Layout,
+    /// The print time as `16/10/2026 16:45`.
+    pub now: &'a str,
+}
+
+pub fn format_session_lines(rep: &SessionReport<'_>) -> Vec<Line> {
+    let (w, currency, t) = (rep.width, rep.currency, rep.totals);
+    let mut lines = header(rep.biz, w, rep.layout);
+    let title = match rep.report_type {
+        ReportType::Full => "FULL Z-REPORT",
+        ReportType::Products => "PRODUCT SUMMARY REPORT",
+        ReportType::X => "X-REPORT (SESSION STILL OPEN)",
+        ReportType::Summary => "SESSION SUMMARY",
+    };
+    lines.push(line(center(title, w), LineKind::Title));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(normal(right("Session #:", &session_label(rep.session), w)));
+    lines.extend(right_rows("Cashier:", rep.cashier_name, w, LineKind::Normal));
+    lines.push(normal(right("Opened:", &ts(&rep.session.opened_at), w)));
+    if let Some(closed) = rep.session.closed_at.as_deref().filter(|c| !c.is_empty()) {
+        lines.push(normal(right("Closed:", &ts(closed), w)));
+    }
+    if !rep.opened_by.is_empty() {
+        lines.extend(right_rows("Opened By:", rep.opened_by, w, LineKind::Normal));
+    }
+    if !rep.closed_by.is_empty() {
+        lines.extend(right_rows("Closed By:", rep.closed_by, w, LineKind::Normal));
+    }
+    lines.push(normal(right("Status:", &capitalize(&rep.session.status), w)));
+    lines.push(line(div(w, '-'), LineKind::Div));
+
+    // transaction counts
+    lines.push(line(center("TRANSACTIONS", w), LineKind::Title));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    let (txn, void, refd) = (t.transaction_count, t.voided_count, t.refunded_count);
+    lines.push(normal(right("Completed:", &(txn - void - refd).to_string(), w)));
+    lines.push(normal(right("Voided:", &void.to_string(), w)));
+    lines.push(normal(right("Refunded:", &refd.to_string(), w)));
+    lines.push(normal(right("Total:", &txn.to_string(), w)));
+    lines.push(line(div(w, '-'), LineKind::Div));
+
+    // products-only report: straight to the product summary
+    if rep.report_type == ReportType::Products && !rep.all_receipts.is_empty() {
+        lines.extend(product_summary_section(&compute_product_totals(rep.all_receipts), currency, w));
+    }
+
+    // full report: line items per receipt
+    if rep.report_type == ReportType::Full && !rep.all_receipts.is_empty() {
+        lines.push(line(center("LINE ITEMS", w), LineKind::Title));
+        lines.push(line(div(w, '-'), LineKind::Div));
+        for r in rep.all_receipts.iter().filter(|r| r.status == "completed") {
+            lines.push(normal(format!("  {}  {}", r.receipt_number, ts(&r.created_at))));
+            for item in &r.items {
+                let total = cur(item.line_total, currency);
+                for row in item_rows(&item.product_name, item.quantity, &total, w) {
+                    lines.push(normal(row));
+                }
+            }
+            lines.push(normal(right("  Receipt Total:", &cur(r.total, currency), w)));
+            lines.push(normal(""));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
+    }
+
+    // sales totals
+    lines.push(line(center("SALES TOTALS", w), LineKind::Title));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    let (sales, gct, discount) = (t.total_sales, t.total_gct, t.total_discount);
+    lines.extend(right_rows("Subtotal (ex-GCT):", &cur(sales - gct, currency), w, LineKind::Normal));
+    lines.push(normal(right("GCT Collected:", &cur(gct, currency), w)));
+    if discount > 0.0 {
+        lines.push(normal(right("Discounts Given:", &format!("-{}", cur(discount, currency)), w)));
+    }
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines.push(line(right("GROSS SALES:", &cur(sales, currency), w), LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+
+    if let Some(cash) = rep.cash.filter(|_| rep.report_type != ReportType::Products) {
+        lines.extend(cash_drawer_section(cash, currency, w));
+    }
+
+    if rep.report_type == ReportType::Full && !rep.group_totals.is_empty() {
+        lines.push(line(center("SALES BY GROUP", w), LineKind::Title));
+        lines.push(line(div(w, '-'), LineKind::Div));
+        for g in rep.group_totals {
+            let label = format!("{} ({} items)", g.group_name, fmt_qty(g.item_count));
+            lines.extend(right_rows(&label, &cur(g.total_sales, currency), w, LineKind::Normal));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
+    }
+
+    if rep.report_type == ReportType::Full && !rep.all_receipts.is_empty() {
+        lines.extend(product_summary_section(&compute_product_totals(rep.all_receipts), currency, w));
+    }
+
+    if !rep.voided_receipts.is_empty() {
+        lines.push(line(center("VOIDED TRANSACTIONS", w), LineKind::Title));
+        lines.push(line(div(w, '-'), LineKind::Div));
+        for v in rep.voided_receipts {
+            let label = format!("  {}  {}", v.receipt_number, ts(&v.created_at));
+            let amount = cur(v.total, currency);
+            if len(&label) + len(&amount) < w {
+                lines.push(normal(right(&label, &amount, w)));
+            } else {
+                // narrow paper (e.g. 57 mm): the date goes on its own line
+                lines.push(normal(right(&format!("  {}", v.receipt_number), &amount, w)));
+                lines.push(normal(format!("    {}", ts(&v.created_at))));
+            }
+            if let Some(reason) = v.reason.as_deref().filter(|r| !r.is_empty()) {
+                // wrapped, so a long reason can't run off the paper
+                for part in wrap(&format!("Reason: {}", slice(reason, 0, 30)), 10.max(w.saturating_sub(4)), 0) {
+                    lines.push(normal(format!("    {}", lstrip(&part))));
+                }
+            }
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
+    } else if void > 0 {
+        lines.push(normal(center(&format!("({void} voided transaction{} — no details)", if void != 1 { "s" } else { "" }), w)));
+        lines.push(line(div(w, '-'), LineKind::Div));
+    }
+
+    lines.push(normal(center(&format!("Printed: {}", rep.now), w)));
+    lines.extend(footer(rep.biz, w, rep.layout));
+    lines
+}
+
+/// The plain-text form (printers without ESC/POS): the lines joined with newlines.
+pub fn lines_to_text(lines: &[Line]) -> String {
+    lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt() -> Receipt {
+        Receipt {
+            receipt_number: "T01-0001".into(),
+            created_at: "2026-10-16 10:30:00".into(),
+            payment_method: "card".into(),
+            items: vec![SaleItem { product_name: "TEA".into(), quantity: 1.0, unit_price: 100.0, gct_amount: 15.0, line_total: 100.0, discount_amount: 0.0 }],
+            subtotal: 100.0,
+            gct_amount: 15.0,
+            total: 115.0,
+            status: "completed".into(),
+            ..Receipt::default()
+        }
+    }
+
+    #[test]
+    fn the_gct_label_shows_the_rate_you_pass_in_not_a_fixed_16_5() {
+        let biz = Biz { name: "SHOP".into(), ..Biz::default() };
+        let label = |rate: f64| {
+            format_sale_lines(&receipt(), &biz, "$", 38, &Layout::default(), rate)
+                .into_iter()
+                .map(|l| l.text)
+                .find(|t| t.starts_with("GCT ("))
+                .unwrap()
+        };
+        for (rate, text) in [(15.0, "GCT (15%):"), (16.5, "GCT (16.5%):"), (0.0, "GCT (0%):")] {
+            let l = label(rate);
+            assert!(l.starts_with(text) && l.ends_with("$15.00"), "{l:?}");
+            assert_eq!(l.chars().count(), 38, "the line fills the paper: {l:?}");
+        }
+    }
+
+    #[test]
+    fn dates_that_are_not_dates_print_their_first_16_characters_like_python() {
+        assert_eq!(ts("2026-10-16 10:30:00"), "16/10/2026 10:30");
+        assert_eq!(ts("2026-10-16T10:30:00.123456"), "16/10/2026 10:30");
+        assert_eq!(ts("2026-10-16"), "16/10/2026 00:00");
+        assert_eq!(ts("2026-02-29 10:00:00"), "2026-02-29 10:00", "there is no 29 Feb in 2026, so the text is cut to 16 characters");
+        assert_eq!(ts("not a date at all, really"), "not a date at al");
+        assert_eq!(ts(""), "");
+    }
+
+    #[test]
+    fn money_has_thousands_separators_and_a_leading_minus() {
+        assert_eq!(cur(1258.0, "$"), "$1,258.00");
+        assert_eq!(cur(1234567.5, "J$"), "J$1,234,567.50");
+        assert_eq!(cur(-4.5, "$"), "-$4.50");
+        assert_eq!(cur(0.0, "$"), "$0.00");
+        assert_eq!(cur(999.999, "$"), "$1,000.00");
+    }
+}
