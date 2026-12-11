@@ -151,7 +151,7 @@ fn lstrip(s: &str) -> &str {
 }
 
 /// Python's `str.center`: the extra column of an odd margin goes on the left when the width is odd.
-fn center(text: &str, width: usize) -> String {
+pub(crate) fn center(text: &str, width: usize) -> String {
     let n = len(text);
     if n >= width {
         return text.to_string();
