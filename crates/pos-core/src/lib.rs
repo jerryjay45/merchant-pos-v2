@@ -14,6 +14,7 @@ pub mod escpos;
 pub mod pack_form;
 pub mod pickup_ticket;
 pub mod print_layout;
+pub mod print_settings;
 pub mod receipt_format;
 pub mod printer_check;
 pub mod printer_profiles;
