@@ -8,7 +8,7 @@ pos-core = { path = "../pos-core" }
 
 # the Windows print spooler (raw jobs), the only place that needs the OS API
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_System_Diagnostics_Debug"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Security", "Win32_System_Diagnostics_Debug"] }
 
 [dev-dependencies]
 pos-db = { path = "../pos-db" }
