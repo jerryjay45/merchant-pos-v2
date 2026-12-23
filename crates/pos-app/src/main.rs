@@ -18,6 +18,8 @@ use slint::ComponentHandle;
 
 mod groups;
 mod item_groups;
+mod printer_setup;
+mod printing;
 mod setup_pages;
 mod stock_settings;
 mod users_page;
@@ -216,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
     let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
     let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone() });
+    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("add-user") {
@@ -363,7 +365,7 @@ mod ui_tests {
     use pos_core::{PackRole, ProductRepository, Role, User};
     use pos_db::{ConfigDb, ProductsDb, UsersDb};
 
-    use crate::{supervisor, BusinessState, CheckoutState, DrawerState, PermState, SupervisorWindow, TaxState, UsersState};
+    use crate::{supervisor, BusinessState, CheckoutState, DrawerState, PermState, PrinterSetupState, SupervisorWindow, TaxState, UsersState};
 
     fn window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
         init_backend();
@@ -371,6 +373,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
@@ -523,6 +526,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
             barcode: barcode.into(),
@@ -585,6 +589,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         ctx.config.set("stock_tracking", "1").unwrap();
         ctx.config.set("low_stock_threshold", "8").unwrap();
@@ -639,6 +644,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
@@ -861,6 +867,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let out = Arc::new(AtomicBool::new(false));
         let flag = out.clone();
@@ -1140,6 +1147,133 @@ mod ui_tests {
         assert!(ctx.users.get_user(sole).unwrap().is_some());
     }
 
+    // ── Printing > Printer Setup ──
+
+    fn printer_window() -> (SupervisorWindow, Arc<supervisor::Ctx>, pos_print::FakePrinterSystem) {
+        init_backend();
+        let fake = pos_print::FakePrinterSystem::default();
+        *fake.queues.lock().unwrap() = vec![
+            pos_core::printer_check::PrintQueue { name: "EPSON TM-T20".into(), driver: "EPSON TM-T88 Receipt".into(), port: "USB001".into() },
+            pos_core::printer_check::PrintQueue { name: "Text Printer".into(), driver: "Generic / Text Only".into(), port: "LPT1:".into() },
+        ];
+        fake.widths.lock().unwrap().insert("EPSON TM-T20".into(), 79);
+        fake.widths.lock().unwrap().insert("Text Printer".into(), 216);
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(fake.clone()),
+        });
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        (win, ctx, fake)
+    }
+
+    fn printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure() {
+        use pos_core::ConfigRepository;
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, fake) = printer_window();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("printersetup".into());
+        let s = win.global::<PrinterSetupState>();
+        let note = |i: usize| s.get_notes().row_data(i).map(|n| (n.text.to_string(), n.level));
+
+        // opens on what is saved (the defaults), with the installed printers listed
+        assert_eq!(s.get_queues().row_count(), 2);
+        assert_eq!((s.get_width_index(), s.get_copies_index(), s.get_drawer(), s.get_p_enabled()), (2, 0, false, false));
+        assert_eq!(s.get_width_note().to_string(), "Prints about 38 characters per line.");
+        assert_eq!(note(0).unwrap(), ("No printer chosen: receipts go to the Windows default printer.".to_string(), 1));
+
+        // choosing a printer says what is known about it; a text-only driver gets a green light for raw
+        s.set_r_printer("epson tm-t20".into());
+        s.invoke_printer_changed();
+        assert_eq!(note(0).unwrap().1, 0);
+        assert!(note(0).unwrap().0.starts_with("Raw printing: bytes go straight to the printer"));
+        assert_eq!(note(1).unwrap(), ("Connected on USB001.".to_string(), 1));
+        s.set_r_printer("nowhere".into());
+        s.invoke_printer_changed();
+        assert_eq!(note(0).unwrap().1, 2, "a printer that is not installed is a warning");
+
+        // Detect reads the driver's width: 79 mm becomes the 80 mm size; a 216 mm (A4) driver is not a receipt width
+        s.set_r_printer("EPSON TM-T20".into());
+        s.invoke_detect();
+        assert_eq!(s.get_width_index(), 3);
+        assert_eq!(s.get_width_note().to_string(), "Driver reports 79 mm — set to 80 mm.");
+        s.set_r_printer("Text Printer".into());
+        s.invoke_detect();
+        assert_eq!(s.get_width_index(), 3, "left as it was");
+        assert!(s.get_width_note().contains("which isn't a receipt width"));
+        s.set_r_printer("EPSON TM-T20".into());
+
+        // validation: pickup switched on with no printer, then the same printer twice
+        s.set_p_enabled(true);
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Not saved — Choose the serving-station printer, or untick the pickup ticket.");
+        assert!(!s.get_status_ok());
+        s.set_p_printer(" epson tm-t20 ".into());
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Not saved — The pickup printer is the same as the receipt printer. Choose a different one.");
+        assert!(ctx.config.get("receipt_printer_name").unwrap().is_none(), "nothing was written");
+
+        // saving writes everything together
+        s.set_p_printer("KITCHEN".into());
+        s.set_copies_index(1);
+        s.set_drawer(true);
+        s.set_drawer_when_index(0);
+        s.set_print_default(false);
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "✓  Printer setup saved.");
+        for (k, v) in [("receipt_printer_name", "EPSON TM-T20"), ("receipt_paper_width_mm", "80"), ("receipt_copies", "2"), ("cash_drawer_kick_on_cash_sale", "1"),
+                       ("cash_drawer_kick_when", "before"), ("checkout_print_receipt_default", "0"), ("pickup_enabled", "1"), ("pickup_printer_name", "KITCHEN"), ("pickup_copies", "1")] {
+            assert_eq!(ctx.config.get(k).unwrap().as_deref(), Some(v), "{k}");
+        }
+
+        // an unsaved edit is caught at logout, naming the page
+        s.set_copies_index(3);
+        s.invoke_edited();
+        win.invoke_logout();
+        assert_eq!(win.get_confirm_title().to_string(), "Unsaved changes");
+        assert!(win.get_confirm_message().contains("Printer Setup"), "{}", win.get_confirm_message());
+        win.invoke_cancelled();
+        s.set_copies_index(1);
+
+        // the test receipt: saved copies (2), the drawer first (it opens while the receipt prints), ESC/POS
+        ctx.config.set("receipt_printer_escpos", "1").unwrap();
+        s.invoke_test_receipt();
+        assert_eq!(s.get_status().to_string(), "✓  Test receipt sent to the receipt printer.");
+        pump();
+        let jobs = fake.mock.jobs();
+        assert_eq!(jobs.len(), 3, "the drawer pulse, then two copies");
+        assert!(jobs.iter().all(|(q, _)| q == "EPSON TM-T20"));
+        assert_eq!(jobs[0].1, pos_core::escpos::drawer_kick_bytes(2));
+        for (_, data) in &jobs[1..] {
+            assert!(data.starts_with(&[0x1b, 0x40]));
+            assert!(data.windows(8).any(|w| w == b"MY STORE"), "the sample business is printed");
+        }
+        assert_eq!(win.get_print_warning().to_string(), "");
+
+        // the pickup test ticket goes to its own printer, even though only the test asked for it
+        s.set_p_enabled(false);
+        s.invoke_test_ticket();
+        assert_eq!(s.get_status().to_string(), "✓  Test ticket sent to the pickup printer.");
+        pump();
+        let ticket = fake.mock.jobs().pop().unwrap();
+        assert_eq!(ticket.0, "KITCHEN");
+        assert!(ticket.1.windows(4).any(|w| w == b"0042"), "the big order number");
+        s.set_p_printer("".into());
+        s.invoke_test_ticket();
+        assert_eq!(s.get_status().to_string(), "Choose a printer first.");
+        s.set_p_printer("KITCHEN".into());
+
+        // a printer that fails: the sale-side is untouched; a warning bar appears and can be dismissed
+        *fake.mock.fail_with.lock().unwrap() = Some("printer offline".into());
+        s.invoke_test_receipt();
+        pump();
+        assert!(win.get_print_warning().contains("Printer problem: printer offline"), "{}", win.get_print_warning());
+        win.invoke_print_warning_dismissed();
+        assert_eq!(win.get_print_warning().to_string(), "");
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
@@ -1151,6 +1285,7 @@ mod ui_tests {
             ("setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python", setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python),
             ("setup_checkout_cash_drawer_and_permissions_save_and_guard_logout", setup_checkout_cash_drawer_and_permissions_save_and_guard_logout),
             ("setup_users_list_add_edit_protect_the_last_manager_and_delete", setup_users_list_add_edit_protect_the_last_manager_and_delete),
+            ("printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure", printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure),
             ("a_missing_single_barcode_is_refused_and_nothing_is_saved", a_missing_single_barcode_is_refused_and_nothing_is_saved),
             ("the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost", the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost),
             ("the_groups_page_lists_deletes_and_explains_a_refusal", the_groups_page_lists_deletes_and_explains_a_refusal),

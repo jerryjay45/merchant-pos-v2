@@ -8,6 +8,7 @@ import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
 import { GroupForm, GroupFormRow } from "group_form.slint";
 import { StockSettingsPage } from "stock_settings_page.slint";
 import { UsersPage, UserDialog, UsersState } from "users_page.slint";
+import { PrinterSetupPage } from "printer_setup_page.slint";
 import { BusinessPage, TaxPage, CheckoutPage, DrawerPage, PermissionsPage } from "setup_pages.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
@@ -264,6 +265,9 @@ export component SupervisorWindow inherits Window {
     background: Theme.warm-white;
 
     in property <string> role-text;
+    /// A print failed: shown in a bar under the header until dismissed. Never blocks a dialog.
+    in property <string> print-warning;
+    callback print-warning-dismissed();
     in property <string> user-name;
     in property <[NavItem]> areas;
     in property <[NavItem]> pages;
@@ -615,6 +619,39 @@ export component SupervisorWindow inherits Window {
             }
         }
 
+        if root.print-warning != "" : Rectangle {
+            height: warn-row.preferred-height + 12px;
+            background: #FDECEC;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.red-border; }
+            warn-row := HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 12px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "⚠  " + root.print-warning;
+                    color: Theme.red;
+                    font-size: 13px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 64px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    border-width: 1.5px;
+                    border-color: Theme.red;
+                    background: warn-touch.has-hover ? Theme.red-light : transparent;
+                    Text { text: "OK"; color: Theme.red; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    warn-touch := TouchArea { clicked => { root.print-warning-dismissed(); } }
+                }
+            }
+        }
+
         // the page
         Rectangle {
             vertical-stretch: 1;
@@ -762,6 +799,10 @@ export component SupervisorWindow inherits Window {
                 edited => { root.ss-edited(); }
                 save => { root.ss-save(); }
             }
+            if root.current-page == "printersetup" && root.page-built : PrinterSetupPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.current-page == "users" && root.page-built : UsersPage {
                 width: parent.width;
                 height: parent.height;
@@ -786,7 +827,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;

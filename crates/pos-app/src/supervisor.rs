@@ -20,6 +20,8 @@ pub struct Ctx {
     pub products: Arc<ProductsDb>,
     /// For names in places like the stock history.
     pub users: Arc<UsersDb>,
+    /// The printers of this PC: what is installed, what a driver reports, and where bytes are sent.
+    pub printers: Arc<dyn pos_print::PrinterSystem>,
 }
 
 /// Search text, current page, and a counter so a slow, older load can't overwrite a newer one.
@@ -187,7 +189,9 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
     let quick_page = quick_keys::wire(&win, ctx.clone());
     let item_groups_page = crate::item_groups::wire(&win, ctx.clone(), confirm_slot.clone(), user.id);
     let stock_settings_page = crate::stock_settings::wire(&win, ctx.clone());
-    let setup_pages = crate::setup_pages::wire(&win, ctx.clone(), confirm_slot.clone(), user.id);
+    // the print worker: receipts are queued and printed in order; a failure shows the warning bar
+    let printing = crate::printing::Printing::start(&win, ctx.printers.clone());
+    let setup_pages = crate::setup_pages::wire(&win, ctx.clone(), confirm_slot.clone(), user.id, printing.clone());
 
     // Open the first area / first page.
     let select_area = {
