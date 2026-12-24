@@ -20,6 +20,7 @@ mod groups;
 mod item_groups;
 mod printer_setup;
 mod printing;
+mod receipt_page;
 mod setup_pages;
 mod stock_settings;
 mod users_page;
@@ -1365,10 +1366,69 @@ mod ui_tests {
         assert_eq!(win.get_print_warning().to_string(), "");
     }
 
+    fn the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo() {
+        use crate::ReceiptState;
+        use pos_core::ConfigRepository;
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, printers) = printer_window();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("receipt".into());
+        pump();
+        let s = win.global::<ReceiptState>();
+        let text = |s: &ReceiptState| s.get_preview().iter().map(|l| l.text.to_string()).collect::<Vec<_>>().join("\n");
+        assert!(text(&s).contains("TOTAL"), "a sample sale is shown: {}", text(&s));
+        assert!(!s.get_has_logo());
+
+        // typed but not saved: the preview follows, the settings do not
+        let before = ctx.config.get("receipt_footer_extra").unwrap();
+        s.set_footer("Come again soon".into());
+        s.invoke_edited();
+        assert!(text(&s).contains("Come again soon"), "{}", text(&s));
+        assert_eq!(s.get_status().to_string(), "Unsaved changes");
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap(), before);
+
+        s.set_columns("500".into());
+        s.invoke_save();
+        assert!(s.get_status().starts_with("Not saved") && s.get_status().contains("Columns"), "{}", s.get_status());
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap(), before, "nothing is saved in part");
+        s.set_columns("40".into());
+        s.invoke_save();
+        assert!(s.get_status_ok(), "{}", s.get_status());
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap().as_deref(), Some("Come again soon"));
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"));
+
+        // a logo: loaded from a path, switched on, and sent in front of the test sale only
+        let path = std::env::temp_dir().join(format!("pos-app-logo-{}.png", std::process::id()));
+        image::GrayImage::from_pixel(60, 30, image::Luma([0])).save(&path).unwrap();
+        s.set_logo_path(path.to_string_lossy().as_ref().into());
+        s.invoke_logo_load();
+        assert_eq!(s.get_logo_error().to_string(), "");
+        assert!(s.get_has_logo() && !s.get_logo_on());
+        s.set_logo_on(true);
+        s.invoke_logo_changed();
+        assert_eq!(ctx.config.get("receipt_logo_print").unwrap().as_deref(), Some("1"));
+
+        let logo = pos_print::logo::Logo::load(&*ctx.config).print_bytes();
+        assert!(!logo.is_empty());
+        let has_logo = |job: &[u8]| job.windows(logo.len()).any(|w| w == logo);
+        s.invoke_test();
+        s.set_kind_index(1);
+        s.invoke_preview_changed();
+        s.invoke_test();
+        pump();
+        let jobs: Vec<Vec<u8>> = printers.mock.jobs().into_iter().map(|j| j.1).collect();
+        assert_eq!(jobs.iter().filter(|j| has_logo(j)).count(), 1, "the sale sample only");
+
+        s.invoke_logo_remove();
+        assert!(!s.get_has_logo());
+        std::fs::remove_file(path).ok();
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),

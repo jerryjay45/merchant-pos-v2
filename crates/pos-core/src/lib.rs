@@ -1,6 +1,8 @@
 //! Business logic for Merchant POS. No UI, no database driver in here:
 //! everything the UI needs goes through the types and traits in this crate.
 
+pub mod logo;
+pub mod receipt_settings;
 pub mod auth;
 pub mod case_pricing;
 pub mod catalog;

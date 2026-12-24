@@ -19,6 +19,8 @@ pub struct PrintJob {
     pub queue: String,
     pub copies: u32,
     pub payload: Payload,
+    /// Sent in front of every copy: the receipt logo, when this receipt carries one.
+    pub logo: Vec<u8>,
     /// Plain text only: end the job with a form feed (a roll printer has no pages: see the setting).
     pub form_feed: bool,
     pub drawer: Option<DrawerWhen>,
@@ -30,7 +32,7 @@ pub struct PrintJob {
 
 impl PrintJob {
     pub fn new(queue: impl Into<String>, payload: Payload) -> Self {
-        Self { queue: queue.into(), copies: 1, payload, form_feed: true, drawer: None, drawer_pin: 2, label: String::new() }
+        Self { queue: queue.into(), copies: 1, payload, logo: Vec::new(), form_feed: true, drawer: None, drawer_pin: 2, label: String::new() }
     }
 }
 
@@ -55,10 +57,11 @@ pub fn run_job(transport: &dyn Transport, job: &PrintJob) -> Result<Option<Strin
     if job.drawer == Some(DrawerWhen::Before) {
         kick(transport); // first, so the drawer is open while the receipt prints
     }
-    let data = match &job.payload {
-        Payload::Bytes(b) => b.clone(),
-        Payload::Text(t) => text_to_raw(t, job.form_feed),
-    };
+    let mut data = job.logo.clone();
+    match &job.payload {
+        Payload::Bytes(b) => data.extend_from_slice(b),
+        Payload::Text(t) => data.extend(text_to_raw(t, job.form_feed)),
+    }
     for _ in 0..job.copies.max(1) {
         transport.send(&job.queue, &data)?;
     }

@@ -171,6 +171,7 @@ export component FieldLabel inherits Text {
 export component CheckRow inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked: true;
+    callback toggled();
     height: 28px;
 
     HorizontalLayout {
@@ -200,7 +201,7 @@ export component CheckRow inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    TouchArea { clicked => { root.checked = !root.checked; } }
+    TouchArea { clicked => { root.checked = !root.checked; root.toggled(); } }
 }
 
 // Multi-line box: Enter adds a line. One typed line = one printed line.

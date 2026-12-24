@@ -1,0 +1,284 @@
+// Printing > Receipt (advanced), managers only: what a receipt looks like, with a live preview built
+// by the same code that prints, and the shop logo. The printer itself is chosen on Printer Setup.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, AreaField, Select, AmberButton, OutlineButton } from "widgets.slint";
+
+export struct PreviewLine {
+    text: string,
+    bold: bool,
+    /// double width and height
+    large: bool,
+    /// double height only
+    tall: bool,
+}
+
+export global ReceiptState {
+    in property <[string]> profile-options;
+    in-out property <int> profile-index;
+    in property <string> profile-note;
+    in property <[string]> width-options;
+    in-out property <int> width-index;
+    in property <string> width-note;
+    in-out property <string> columns;
+    in property <string> columns-hint;
+    in-out property <string> margin;
+    in-out property <bool> set-feed;
+    in-out property <string> feed;
+    in-out property <bool> form-feed;
+    in-out property <bool> escpos;
+    in-out property <bool> cutter;
+    in-out property <int> font-index;
+    in-out property <int> heading-index;
+    in-out property <int> total-index;
+    in-out property <bool> show-address;
+    in-out property <bool> show-phone;
+    in-out property <bool> show-trn;
+    in-out property <bool> show-cashier;
+    in-out property <string> header;
+    in-out property <string> footer;
+    in property <[string]> divider-options;
+    in-out property <int> divider-index;
+
+    /// 0 sale, 1 void, 2 refund, 3 full report, 4 product summary, 5 session summary
+    in-out property <int> kind-index;
+    in-out property <int> preview-pt: 10;
+    in property <[PreviewLine]> preview;
+    in property <string> preview-info;
+    in property <string> ruler;
+    in property <int> columns-shown;
+    in property <string> setup-code;
+    in property <string> status;
+    in property <bool> status-ok;
+
+    in property <bool> has-logo;
+    in property <image> logo-image;
+    in-out property <bool> logo-on;
+    in-out property <int> logo-kind-index;
+    in-out property <int> logo-size-index;
+    in-out property <string> logo-path;
+    in property <bool> can-browse;
+    in property <string> logo-error;
+
+    callback edited();
+    callback profile-chosen();
+    callback detect();
+    callback reset();
+    callback save();
+    callback test();
+    callback preview-changed();
+    callback logo-browse();
+    callback logo-load();
+    callback logo-remove();
+    callback logo-changed();
+}
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.label;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    background: white;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border-light;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text { text: root.title; color: Theme.accent-dark; font-size: 12px; font-weight: 800; }
+        @children
+    }
+}
+
+export component ReceiptPage inherits Rectangle {
+    background: Theme.warm-white;
+    property <length> font: ReceiptState.preview-pt * 1.333px;
+
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+
+        ScrollView {
+            horizontal-stretch: 1;
+            min-width: 340px;
+            VerticalLayout {
+                padding-right: 12px;
+                spacing: 12px;
+                alignment: start;
+
+                Card {
+                    title: "PRINTER TYPE AND PAPER (THIS PC)";
+                    Hint { text: "The printer, copies and cash drawer are chosen on Printer Setup."; }
+                    Select {
+                        options: ReceiptState.profile-options;
+                        index <=> ReceiptState.profile-index;
+                        selected(i) => { ReceiptState.profile-chosen(); }
+                    }
+                    if ReceiptState.profile-note != "" : Hint { text: ReceiptState.profile-note; }
+                    Label { text: "Paper width"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Select {
+                            horizontal-stretch: 1;
+                            options: ReceiptState.width-options;
+                            index <=> ReceiptState.width-index;
+                            selected(i) => { ReceiptState.edited(); }
+                        }
+                        OutlineButton { width: 80px; text: "Detect"; clicked => { ReceiptState.detect(); } }
+                    }
+                    if ReceiptState.width-note != "" : Hint { text: ReceiptState.width-note; }
+                    Label { text: "Columns (blank = automatic)"; }
+                    Field { text <=> ReceiptState.columns; placeholder: "Auto"; edited(t) => { ReceiptState.edited(); } }
+                    Hint { text: ReceiptState.columns-hint; }
+                    Label { text: "Left margin (columns)"; }
+                    Field { text <=> ReceiptState.margin; placeholder: "0"; edited(t) => { ReceiptState.edited(); } }
+                    CheckRow { text: "Set the paper fed after each receipt"; checked <=> ReceiptState.set-feed; toggled => { ReceiptState.edited(); } }
+                    if ReceiptState.set-feed : Field { text <=> ReceiptState.feed; placeholder: "Blank lines, 0 to 20"; edited(t) => { ReceiptState.edited(); } }
+                    Hint { text: "Unticked keeps the standard 2 blank lines. Enough lines push the last line past the tear bar."; }
+                    CheckRow { text: "End plain-text jobs with a form feed"; checked <=> ReceiptState.form-feed; toggled => { ReceiptState.edited(); } }
+                }
+
+                Card {
+                    title: "PRINTER COMMANDS AND TEXT SIZE (THIS PC)";
+                    CheckRow { text: "Send ESC/POS formatting (bold, sizes)"; checked <=> ReceiptState.escpos; toggled => { ReceiptState.edited(); } }
+                    CheckRow { text: "Printer has an automatic paper cutter"; checked <=> ReceiptState.cutter; toggled => { ReceiptState.edited(); } }
+                    Label { text: "Font"; }
+                    Select {
+                        active: ReceiptState.escpos;
+                        options: ["Normal — Font A (the printer's standard)", "Compact — Font B (more columns)"];
+                        index <=> ReceiptState.font-index;
+                        selected(i) => { ReceiptState.edited(); }
+                    }
+                    Label { text: "Business name size"; }
+                    Select {
+                        active: ReceiptState.escpos;
+                        options: ["Normal (bold)", "Tall (double height)", "Large (double height and width)"];
+                        index <=> ReceiptState.heading-index;
+                        selected(i) => { ReceiptState.edited(); }
+                    }
+                    Label { text: "TOTAL line size"; }
+                    Select {
+                        active: ReceiptState.escpos;
+                        options: ["Normal (bold)", "Tall (double height)"];
+                        index <=> ReceiptState.total-index;
+                        selected(i) => { ReceiptState.edited(); }
+                    }
+                }
+
+                Card {
+                    title: "RECEIPT CONTENT";
+                    CheckRow { text: "Show address"; checked <=> ReceiptState.show-address; toggled => { ReceiptState.edited(); } }
+                    CheckRow { text: "Show phone number"; checked <=> ReceiptState.show-phone; toggled => { ReceiptState.edited(); } }
+                    CheckRow { text: "Show TRN"; checked <=> ReceiptState.show-trn; toggled => { ReceiptState.edited(); } }
+                    CheckRow { text: "Show cashier on sale receipts"; checked <=> ReceiptState.show-cashier; toggled => { ReceiptState.edited(); } }
+                    Label { text: "Extra header lines (up to 4)"; }
+                    AreaField { force-upper: false; text <=> ReceiptState.header; placeholder: "One line per row"; edited(t) => { ReceiptState.edited(); } }
+                    Label { text: "Extra footer lines (up to 4)"; }
+                    AreaField { force-upper: false; text <=> ReceiptState.footer; placeholder: "One line per row"; edited(t) => { ReceiptState.edited(); } }
+                    Hint { text: "The main footer message is edited under Business."; }
+                    Label { text: "Divider character"; }
+                    Select { options: ReceiptState.divider-options; index <=> ReceiptState.divider-index; selected(i) => { ReceiptState.edited(); } }
+                    OutlineButton { text: "Reset layout"; clicked => { ReceiptState.reset(); } }
+                }
+
+                Card {
+                    title: "LOGO (THIS PC)";
+                    Rectangle {
+                        height: 110px;
+                        border-width: 1px;
+                        border-color: Theme.border-light;
+                        if ReceiptState.has-logo : Image {
+                            source: ReceiptState.logo-image;
+                            x: 6px;
+                            y: 6px;
+                            width: parent.width - 12px;
+                            height: parent.height - 12px;
+                            image-fit: contain;
+                            image-rendering: pixelated;
+                        }
+                        if !ReceiptState.has-logo : Text { text: "No logo yet"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    if ReceiptState.can-browse : OutlineButton { text: "Choose picture…"; clicked => { ReceiptState.logo-browse(); } }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Field { horizontal-stretch: 1; text <=> ReceiptState.logo-path; placeholder: "Or type a picture's full path"; accepted => { ReceiptState.logo-load(); } }
+                        OutlineButton { width: 70px; text: "Load"; clicked => { ReceiptState.logo-load(); } }
+                    }
+                    if ReceiptState.logo-error != "" : Text { text: ReceiptState.logo-error; color: #C0392B; font-size: 12px; wrap: word-wrap; }
+                    if ReceiptState.has-logo : VerticalLayout {
+                        spacing: 8px;
+                        CheckRow { text: "Print the logo on sale receipts"; checked <=> ReceiptState.logo-on; toggled => { ReceiptState.logo-changed(); } }
+                        Label { text: "Printer"; }
+                        Select { options: ["Thermal", "Dot matrix (Epson TM-U220)"]; index <=> ReceiptState.logo-kind-index; selected(i) => { ReceiptState.logo-changed(); } }
+                        Label { text: "Logo size"; }
+                        Select { active: ReceiptState.logo-kind-index == 0; options: ["Small", "Medium"]; index <=> ReceiptState.logo-size-index; selected(i) => { ReceiptState.logo-changed(); } }
+                        if ReceiptState.logo-kind-index == 1 : Hint { text: "A dot matrix printer is slow with pictures, so the customer waits longer. Print a test receipt with it on and off before keeping it."; }
+                        OutlineButton { text: "Remove"; clicked => { ReceiptState.logo-remove(); } }
+                    }
+                    Hint { text: "Logo changes are saved straight away."; }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Select {
+                    horizontal-stretch: 1;
+                    options: ["Sale receipt", "Void notice", "Refund receipt", "Report — full Z-report", "Report — product summary", "Report — session summary"];
+                    index <=> ReceiptState.kind-index;
+                    selected(i) => { ReceiptState.preview-changed(); }
+                }
+                OutlineButton { width: 44px; text: "A−"; clicked => { ReceiptState.preview-pt = max(7, ReceiptState.preview-pt - 1); ReceiptState.preview-changed(); } }
+                OutlineButton { width: 44px; text: "A+"; clicked => { ReceiptState.preview-pt = min(16, ReceiptState.preview-pt + 1); ReceiptState.preview-changed(); } }
+            }
+            Hint { text: ReceiptState.preview-info; }
+            Rectangle {
+                vertical-stretch: 1;
+                background: white;
+                border-width: 1px;
+                border-color: Theme.border;
+                ScrollView {
+                    content-width: max(self.visible-width, ReceiptState.columns-shown * root.font * 0.62 + 24px);
+                    VerticalLayout {
+                        padding: 10px;
+                        alignment: start;
+                        Text { text: ReceiptState.ruler; color: Theme.muted; font-family: "Consolas"; font-size: root.font; wrap: no-wrap; }
+                        for line in ReceiptState.preview : Text {
+                            property <length> size: line.large ? root.font * 2 : root.font;
+                            text: line.text;
+                            color: #111111;
+                            font-family: "Consolas";
+                            font-size: self.size;
+                            font-weight: line.bold ? 700 : 400;
+                            height: (line.tall ? root.font * 2 : self.size) * 1.35;
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                        }
+                    }
+                }
+            }
+            Hint { text: "Setup code: " + ReceiptState.setup-code + " — two PCs with the same code are configured identically."; }
+            if ReceiptState.status != "" : Text { text: ReceiptState.status; color: ReceiptState.status-ok ? Theme.green : #C0392B; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AmberButton { width: 120px; text: "Save"; clicked => { ReceiptState.save(); } }
+                OutlineButton { width: 180px; text: ReceiptState.kind-index >= 3 ? "Print test report" : "Print test receipt"; clicked => { ReceiptState.test(); } }
+            }
+        }
+    }
+}

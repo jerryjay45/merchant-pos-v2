@@ -49,6 +49,7 @@ pub fn receipt_job(p: &Prepared, s: &PrintSettings, drawer: Option<DrawerWhen>, 
         queue: s.printer_name.clone(),
         copies: copies.unwrap_or(s.copies).max(1),
         payload,
+        logo: Vec::new(),
         form_feed: s.layout.form_feed,
         drawer,
         drawer_pin: 2,
@@ -58,7 +59,7 @@ pub fn receipt_job(p: &Prepared, s: &PrintSettings, drawer: Option<DrawerWhen>, 
 
 /// The cash-drawer pulse on its own (the "Open Drawer" button): one tiny job, no receipt.
 pub fn drawer_only_job(s: &PrintSettings) -> PrintJob {
-    PrintJob { queue: s.printer_name.clone(), copies: 1, payload: Payload::Bytes(drawer_kick_bytes(2)), form_feed: false, drawer: None, drawer_pin: 2, label: String::new() }
+    PrintJob { queue: s.printer_name.clone(), copies: 1, payload: Payload::Bytes(drawer_kick_bytes(2)), logo: Vec::new(), form_feed: false, drawer: None, drawer_pin: 2, label: String::new() }
 }
 
 /// The pickup settings as saved (a missing key reads as its default).
@@ -95,6 +96,7 @@ pub fn pickup_job(receipt: &PickupReceipt, pickup: &Values, s: &PrintSettings, t
         queue: get("pickup_printer_name").trim().to_string(),
         copies,
         payload,
+        logo: Vec::new(),
         form_feed: s.layout.form_feed,
         drawer: None,
         drawer_pin: 2,

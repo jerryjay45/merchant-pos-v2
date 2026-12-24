@@ -213,7 +213,9 @@ impl Env {
             let lines = preview_lines(SampleKind::Sale, &sample_biz(&real), &currency, &s.layout, &now_text(), gct);
             let prepared = finish(&lines, &s);
             // the test sale opens the drawer when cash sales do, like a real one
-            Ok(receipt_job(&prepared, &s, s.drawer_if_enabled(s.drawer_on_cash_sale), None))
+            let mut job = receipt_job(&prepared, &s, s.drawer_if_enabled(s.drawer_on_cash_sale), None);
+            job.logo = pos_print::logo::Logo::load(&*self.ctx.config).print_bytes();
+            Ok(job)
         };
         match build() {
             Ok(job) => {
