@@ -9,6 +9,7 @@ use std::{
 };
 
 use pos_core::{
+    amount_text, case_breakdown, cases_text, cases_word, fmt_qty, parse_cases, whole_cases, Inside, ProductRepository,
     parse_qty, stock_text, stock_words, ConfigRepository, ListQuery, Pager, PoolRow, StockFilter, StockLevel, StockRepository,
     StockRow,
     UserRepository, DEFAULT_LOW_STOCK, REASONS,
@@ -39,6 +40,10 @@ struct State {
     p_token: u64,
     s_token: u64,
     target: Option<Target>,
+    /// What the open dialog shows: the stock, its unit and the case sizes ("Add by").
+    stock: f64,
+    unit: String,
+    sizes: Vec<f64>,
 }
 
 impl State {
@@ -54,6 +59,9 @@ impl State {
             p_token: 0,
             s_token: 0,
             target: None,
+            stock: 0.0,
+            unit: String::new(),
+            sizes: Vec::new(),
         }
     }
 }
@@ -143,13 +151,31 @@ fn load_products(win: &SupervisorWindow, ctx: &Arc<Ctx>, st: &Shared) {
 fn show_products(win: &SupervisorWindow, s: &State, rows: &[StockRow]) {
     let data: Vec<StockRowData> = rows
         .iter()
-        .map(|r| StockRowData {
-            id: i32::try_from(r.id).unwrap_or(i32::MAX),
-            name: r.name.as_str().into(),
-            group: r.group.as_str().into(),
-            stock: stock_text(r.stock, s.threshold, &r.unit).into(),
-            level: StockLevel::of(r.stock, s.threshold).code(),
-            note: r.shared_with.as_ref().map(|g| format!("shared with {g}")).unwrap_or_default().into(),
+        .map(|r| {
+            let id = i32::try_from(r.id).unwrap_or(i32::MAX);
+            let group = r.group.as_str().into();
+            if let Some(case) = r.case {
+                let count = whole_cases(r.stock, case.size);
+                let linked = case.inside.is_some();
+                return StockRowData {
+                    id,
+                    name: format!("{}  (case of {})", r.name, fmt_qty(case.size)).into(),
+                    group,
+                    stock: if !linked { "\u{2014}".into() } else if count < 0.0 { "Over".into() } else { cases_word(count).into() },
+                    cases: "".into(),
+                    level: if linked && count <= 0.0 { 2 } else { 0 },
+                    note: if linked { "".into() } else { "not linked".into() },
+                };
+            }
+            StockRowData {
+                id,
+                name: r.name.as_str().into(),
+                group,
+                stock: stock_text(r.stock, s.threshold, &r.unit).into(),
+                cases: r.sizes.first().map(|size| case_breakdown(r.stock, *size, &r.unit, false)).unwrap_or_default().into(),
+                level: StockLevel::of(r.stock, s.threshold).code(),
+                note: r.shared_with.as_ref().map(|g| format!("shared with {g}")).unwrap_or_default().into(),
+            }
         })
         .collect();
     let shown = data.len();
@@ -212,6 +238,7 @@ fn show_pools(win: &SupervisorWindow, s: &State, rows: &[PoolRow]) {
             id: i32::try_from(p.id).unwrap_or(i32::MAX),
             name: p.name.as_str().into(),
             stock: stock_text(p.stock, s.threshold, &p.unit).into(),
+            cases: p.sizes.first().map(|size| case_breakdown(p.stock, *size, &p.unit, false)).unwrap_or_default().into(),
             level: StockLevel::of(p.stock, s.threshold).code(),
         })
         .collect();
@@ -262,6 +289,7 @@ impl Env {
         win.set_st_search("".into());
         win.set_st_pool_search("".into());
         win.set_st_filter_index(0);
+        win.set_st_notice("".into());
         win.set_adj_open(false);
         win.set_hist_open(false);
         self.reload_all(win);
@@ -309,39 +337,90 @@ impl Env {
 
     // ── adjust dialog ──
 
-    fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: f64, unit: &str) {
+    /// The stock, its case breakdown and the sharing note, as the dialog shows them.
+    fn show_stock_in_dialog(&self, win: &SupervisorWindow, target: Target) -> bool {
+        let found = match target {
+            Target::Product(id) => self.ctx.products.stock_of(id).map(|r| {
+                r.map(|r| {
+                    let note = r.shared_with.map(|g| format!("Shared with the variant group {g}: all its flavours use the same stock."));
+                    (r.name, r.stock, r.unit, r.sizes, note)
+                })
+            }),
+            Target::Pool(id) => self.ctx.products.pool_of(id).map(|p| p.map(|p| (p.name, p.stock, p.unit, p.sizes, Some("A variant group: all its flavours share this stock.".to_string())))),
+        };
+        let (title, stock, unit, sizes, shared) = match found {
+            Ok(Some(f)) => f,
+            Ok(None) => {
+                self.reload_all(win); // it was deleted meanwhile
+                return false;
+            }
+            Err(e) => {
+                win.set_st_notice(format!("Could not open the stock: {e}").into());
+                return false;
+            }
+        };
+        let breakdown: Vec<String> = sizes.iter().map(|size| case_breakdown(stock, *size, &unit, true)).filter(|t| !t.is_empty()).collect();
+        let notes: Vec<String> = Some(breakdown.join(" \u{b7} ")).filter(|t| !t.is_empty()).into_iter().chain(shared).collect();
         let threshold = self.st.lock().unwrap().threshold;
-        win.set_adj_current(stock_words(stock, unit).into());
+        win.set_adj_title(title.into());
+        win.set_adj_note(notes.join("\n").into());
+        win.set_adj_current(stock_words(stock, &unit).into());
         win.set_adj_level(StockLevel::of(stock, threshold).code());
+        let mut s = self.st.lock().unwrap();
+        s.stock = stock;
+        s.unit = unit;
+        s.sizes = sizes;
+        true
     }
 
-    fn open_adjust(&self, win: &SupervisorWindow, target: Target) {
-        let (title, stock, unit, note) = match target {
-            Target::Product(id) => match self.ctx.products.stock_of(id) {
-                Ok(Some(r)) => (
-                    r.name,
-                    r.stock,
-                    r.unit,
-                    r.shared_with.map(|g| format!("Shared with the variant group {g}: all its flavours use the same stock.")).unwrap_or_default(),
-                ),
-                Ok(None) => return self.reload_all(win), // it was deleted meanwhile
-                Err(e) => return win.set_st_empty(format!("Could not open the product: {e}").into()),
-            },
-            Target::Pool(id) => match self.ctx.products.pool_of(id) {
-                Ok(Some(p)) => (p.name, p.stock, p.unit, "A variant group: all its flavours share this stock.".to_string()),
-                Ok(None) => return self.reload_all(win),
-                Err(e) => return win.set_st_pool_empty(format!("Could not open the group: {e}").into()),
-            },
+    /// `case_size` picks that case under "Add by" (a case was scanned or opened).
+    fn open_adjust(&self, win: &SupervisorWindow, target: Target, case_size: Option<f64>) {
+        if !self.show_stock_in_dialog(win, target) {
+            return;
+        }
+        let (by, pick) = {
+            let mut s = self.st.lock().unwrap();
+            s.target = Some(target);
+            let units = SharedString::from(if s.unit.is_empty() { "Units" } else { s.unit.as_str() });
+            let cases = s.sizes.iter().map(|size| SharedString::from(format!("Case of {}", pos_core::stock_words(*size, &s.unit))));
+            let by: Vec<SharedString> = std::iter::once(units).chain(cases).collect();
+            (by, case_size.and_then(|c| s.sizes.iter().position(|size| *size == c)).map_or(0, |i| i + 1))
         };
-        self.st.lock().unwrap().target = Some(target);
-        win.set_adj_title(title.into());
-        win.set_adj_note(note.into());
+        win.set_adj_by_options(ModelRc::new(VecModel::from(by)));
+        win.set_adj_by_index(pick as i32);
         win.set_adj_reasons(ModelRc::new(VecModel::from(REASONS.iter().map(|r| SharedString::from(*r)).collect::<Vec<_>>())));
         win.set_adj_reason_index(0);
         win.set_adj_qty("".into());
         win.set_adj_feedback("".into());
-        self.show_stock_in_dialog(win, stock, &unit);
+        self.preview(win);
         win.set_adj_open(true);
+    }
+
+    /// (total quantity, "3 cases × 24" when adding by case) for what is typed.
+    fn change(&self, win: &SupervisorWindow) -> Result<(f64, Option<String>), String> {
+        let s = self.st.lock().unwrap();
+        let size = usize::try_from(win.get_adj_by_index() - 1).ok().and_then(|i| s.sizes.get(i));
+        match size {
+            Some(size) => {
+                let cases = parse_cases(&win.get_adj_qty())?;
+                Ok((cases * size, Some(cases_text(cases, *size, &s.unit))))
+            }
+            None => Ok((parse_qty(&win.get_adj_qty())?, None)),
+        }
+    }
+
+    /// What Add would do, before it is pressed.
+    fn preview(&self, win: &SupervisorWindow) {
+        let change = self.change(win);
+        let s = self.st.lock().unwrap();
+        let after = |total: f64| format!("Stock {} \u{2192} {}", fmt_qty(s.stock), fmt_qty(pos_core::quantity::clean_qty(s.stock + total)));
+        let text = match change {
+            Ok((total, Some(cases))) => format!("{cases} = {}.  {} when added", amount_text(total, &s.unit), after(total)),
+            Ok((total, None)) => format!("{} when added", after(total)),
+            Err(_) => String::new(),
+        };
+        win.set_adj_by_case(win.get_adj_by_index() > 0);
+        win.set_adj_preview(text.into());
     }
 
     fn feedback(&self, win: &SupervisorWindow, ok: bool, text: &str) {
@@ -351,28 +430,65 @@ impl Env {
 
     fn adjust(&self, win: &SupervisorWindow, add: bool) {
         let Some(target) = self.st.lock().unwrap().target else { return };
-        let qty = match parse_qty(&win.get_adj_qty()) {
-            Ok(q) => q,
+        let (qty, cases) = match self.change(win) {
+            Ok(c) => c,
             Err(e) => return self.feedback(win, false, &e),
         };
         let delta = if add { qty } else { -qty };
-        let reason = REASONS.get(win.get_adj_reason_index().max(0) as usize).copied().unwrap_or("Other");
+        let mut reason = REASONS.get(win.get_adj_reason_index().max(0) as usize).copied().unwrap_or("Other").to_string();
+        if let Some(cases) = &cases {
+            reason = format!("{reason}: {cases}");
+        }
         let result = match target {
-            Target::Product(id) => self.ctx.products.adjust_product(id, delta, reason, Some(self.user_id)),
-            Target::Pool(id) => self.ctx.products.adjust_pool(id, delta, reason, Some(self.user_id)),
+            Target::Product(id) => self.ctx.products.adjust_product(id, delta, &reason, Some(self.user_id)),
+            Target::Pool(id) => self.ctx.products.adjust_pool(id, delta, &reason, Some(self.user_id)),
         };
         match result {
             Ok(change) => {
-                let unit = match target {
-                    Target::Product(id) => self.ctx.products.stock_of(id).ok().flatten().map(|r| r.unit),
-                    Target::Pool(id) => self.ctx.products.pool_of(id).ok().flatten().map(|p| p.unit),
-                };
-                self.show_stock_in_dialog(win, change.after, &unit.unwrap_or_default());
-                self.feedback(win, true, &change.message());
+                let mut message = change.message();
+                if let Some(cases) = &cases {
+                    message = format!("{cases}: {message}");
+                }
+                self.show_stock_in_dialog(win, target);
+                self.feedback(win, true, &message);
                 win.set_adj_qty("".into()); // so a second click can't apply it twice
+                self.preview(win);
                 self.reload_all(win); // the lists behind the dialog follow
             }
             Err(e) => self.feedback(win, false, &e.to_string()),
+        }
+    }
+
+    /// Opens the dialog for a product row; a case opens what is inside it, with that case picked.
+    fn open_product(&self, win: &SupervisorWindow, id: i64) {
+        let row = self.ctx.products.stock_of(id).ok().flatten();
+        match row.as_ref().and_then(|r| r.case.map(|c| (r, c))) {
+            None => self.open_adjust(win, Target::Product(id), None),
+            Some((r, case)) => match case.inside {
+                Some(Inside::Product(single)) => self.open_adjust(win, Target::Product(single), Some(case.size)),
+                Some(Inside::Pool(group)) => self.open_adjust(win, Target::Pool(group), Some(case.size)),
+                None => win.set_st_notice(format!("{} isn't linked to the item inside it. Link it on the Products page.", r.name).into()),
+            },
+        }
+    }
+
+    /// A case has no stock of its own: its history is that of what is inside it.
+    fn product_history_target(&self, id: i64) -> Target {
+        match self.ctx.products.stock_of(id).ok().flatten().and_then(|r| r.case).and_then(|c| c.inside) {
+            Some(Inside::Product(single)) => Target::Product(single),
+            Some(Inside::Pool(group)) => Target::Pool(group),
+            None => Target::Product(id),
+        }
+    }
+
+    /// Enter in the search box: a scanned case barcode goes straight to what is inside it.
+    fn search_entered(&self, win: &SupervisorWindow) {
+        let text = win.get_st_search();
+        win.set_st_notice("".into());
+        self.search(win, &text);
+        let Ok(Some((id, _))) = self.ctx.products.barcode_owner(&text) else { return };
+        if self.ctx.products.stock_of(id).ok().flatten().is_some_and(|r| r.case.is_some()) {
+            self.open_product(win, id);
         }
     }
 
@@ -412,11 +528,12 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, user_id: i64) -> Page {
     let env = Env { weak: win.as_weak(), ctx, st: Arc::new(Mutex::new(State::new())), user_id };
 
     let e = env.clone();
-    win.on_st_search_submitted(move || e.with(|e, w| e.search(w, &w.get_st_search())));
+    win.on_st_search_submitted(move || e.with(|e, w| e.search_entered(w)));
     let e = env.clone();
     win.on_st_search_cleared(move || {
         e.with(|e, w| {
             w.set_st_search("".into());
+            w.set_st_notice("".into());
             e.search(w, "");
         })
     });
@@ -438,9 +555,9 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, user_id: i64) -> Page {
     let e = env.clone();
     win.on_st_next(move || e.with(|e, w| e.turn(w, true)));
     let e = env.clone();
-    win.on_st_adjust(move |id| e.with(|e, w| e.open_adjust(w, Target::Product(id.into()))));
+    win.on_st_adjust(move |id| e.with(|e, w| e.open_product(w, id.into())));
     let e = env.clone();
-    win.on_st_history(move |id| e.with(|e, w| e.open_history(w, Target::Product(id.into()))));
+    win.on_st_history(move |id| e.with(|e, w| e.open_history(w, e.product_history_target(id.into()))));
 
     let e = env.clone();
     win.on_st_pool_search_submitted(move || e.with(|e, w| e.pool_search(w, &w.get_st_pool_search())));
@@ -456,10 +573,12 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, user_id: i64) -> Page {
     let e = env.clone();
     win.on_st_pool_next(move || e.with(|e, w| e.pool_turn(w, true)));
     let e = env.clone();
-    win.on_st_pool_adjust(move |id| e.with(|e, w| e.open_adjust(w, Target::Pool(id.into()))));
+    win.on_st_pool_adjust(move |id| e.with(|e, w| e.open_adjust(w, Target::Pool(id.into()), None)));
     let e = env.clone();
     win.on_st_pool_history(move |id| e.with(|e, w| e.open_history(w, Target::Pool(id.into()))));
 
+    let e = env.clone();
+    win.on_adj_changed(move || e.with(|e, w| e.preview(w)));
     let e = env.clone();
     win.on_adj_add(move || e.with(|e, w| e.adjust(w, true)));
     let e = env.clone();

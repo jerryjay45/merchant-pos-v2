@@ -949,6 +949,32 @@ mod ui_tests {
         let listed = (0..rows.row_count()).filter_map(|i| rows.row_data(i)).find(|r| r.name == "SUGAR BULK").unwrap();
         assert_eq!(listed.stock.to_string(), "2.5 lb \u{26a0}");
         win.invoke_adj_close();
+
+        // by case: scanning a case opens what is inside it with that case picked
+        let single = ctx.products.add(&pw("ONE", "JUICE", 100, 150), 0.10).unwrap();
+        let mut case = pw("BOX", "JUICE BOX", 2000, 3000);
+        case.case = Some(pos_core::CaseSetting::new(Some(pos_core::CaseLink::Product(single)), 24.0, pos_core::PriceMode::Markup));
+        ctx.products.add(&case, 0.10).unwrap();
+        ctx.products.adjust_product(single, 82.0, "Restock", None).unwrap();
+        win.set_st_search("BOX".into());
+        win.invoke_st_search_submitted();
+        assert!(win.get_adj_open());
+        assert_eq!((win.get_adj_title().to_string(), win.get_adj_by_index()), ("JUICE".to_string(), 1));
+        assert!(win.get_adj_note().contains("3 cases of 24 + 10"), "{}", win.get_adj_note());
+        win.set_adj_qty("2.5".into());
+        win.invoke_adj_add();
+        assert!(!win.get_adj_feedback_ok(), "{}", win.get_adj_feedback());
+        win.set_adj_qty("3".into());
+        win.invoke_adj_changed();
+        assert_eq!(win.get_adj_preview().to_string(), "3 cases \u{d7} 24 = 72 units.  Stock 82 \u{2192} 154 when added");
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_current().to_string(), "154");
+        assert_eq!(ctx.products.product_history(single, 10).unwrap().rows[0].reason, "Restock: 3 cases \u{d7} 24");
+        win.invoke_adj_close();
+        pump();
+        let listed: Vec<_> = { let r = win.get_st_rows(); (0..r.row_count()).filter_map(|i| r.row_data(i)).collect() };
+        let of = |n: &str| listed.iter().find(|r| r.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!(of("JUICE BOX  (case of 24)").stock.to_string(), "6 cases");
     }
 
     // ── Setup pages ──

@@ -325,6 +325,7 @@ export component SupervisorWindow inherits Window {
     callback qk-chooser-cancelled();
     // Stock page (pos-app/src/stock.rs fills these in)
     in property <string> st-alert;
+    in property <string> st-notice;
     in property <[StockRowData]> st-rows;
     in-out property <string> st-search;
     in-out property <int> st-filter-index;
@@ -360,6 +361,11 @@ export component SupervisorWindow inherits Window {
     in property <string> adj-current;
     in property <int> adj-level;
     in property <string> adj-note;
+    in property <[string]> adj-by-options;
+    in-out property <int> adj-by-index;
+    in property <bool> adj-by-case;
+    in property <string> adj-preview;
+    callback adj-changed();
     in-out property <string> adj-qty;
     in-out property <int> adj-reason-index;
     in property <[string]> adj-reasons;
@@ -731,6 +737,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 alert: root.st-alert;
+                notice: root.st-notice;
                 rows: root.st-rows;
                 search <=> root.st-search;
                 filter-index <=> root.st-filter-index;
@@ -997,6 +1004,11 @@ export component SupervisorWindow inherits Window {
         current: root.adj-current;
         level: root.adj-level;
         note: root.adj-note;
+        by-options: root.adj-by-options;
+        by-index <=> root.adj-by-index;
+        by-case: root.adj-by-case;
+        preview: root.adj-preview;
+        changed => { root.adj-changed(); }
         qty <=> root.adj-qty;
         reason-index <=> root.adj-reason-index;
         reasons: root.adj-reasons;

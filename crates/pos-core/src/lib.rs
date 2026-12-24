@@ -76,7 +76,7 @@ pub use catalog::{
 };
 pub use stock_settings::{parse_threshold, StockSettings, DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD};
 pub use stock::{
-    parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
+    amount_text, case_breakdown, cases_text, cases_word, parse_cases, whole_cases, CaseOf, Inside, parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
 };
 pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};

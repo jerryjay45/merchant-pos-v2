@@ -5,7 +5,7 @@ use pos_core::{
     product_edit::ProductError,
     quantity::clean_qty,
     repo::StorageError,
-    stock::{History, HistoryRow, PoolRow, StockChange, StockFilter, StockRepository, StockRow, StockSummary},
+    stock::{CaseOf, History, HistoryRow, Inside, PoolRow, StockChange, StockFilter, StockRepository, StockRow, StockSummary},
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -21,21 +21,66 @@ const PRODUCT_JOINS: &str = "
     LEFT JOIN variant_groups vg ON vg.id = p.variant_group_id";
 
 fn stock_row(r: &rusqlite::Row) -> rusqlite::Result<StockRow> {
+    let is_case: bool = r.get(6)?;
+    let case = if is_case {
+        let inside = match (r.get::<_, Option<i64>>(8)?, r.get::<_, Option<i64>>(9)?) {
+            (Some(group), _) => Some(Inside::Pool(group)),
+            (None, Some(single)) => Some(Inside::Product(single)),
+            (None, None) => None,
+        };
+        Some(CaseOf { size: clean_qty(r.get::<_, Option<f64>>(7)?.unwrap_or(0.0)), inside })
+    } else {
+        None
+    };
     Ok(StockRow {
         id: r.get(0)?,
         name: r.get(1)?,
         group: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-        stock: r.get::<_, f64>(3)?,
+        stock: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
         shared_with: r.get(4)?,
         unit: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+        sizes: Vec::new(),
+        case,
     })
 }
 
-const SELECT_ROW: &str = "SELECT p.id, p.name, g.name, COALESCE(vg.stock, p.stock), vg.name, p.sold_by";
+// A case has no stock of its own: it shows that of the group or single inside it.
+const SELECT_ROW: &str = "SELECT p.id, p.name, g.name,
+    CASE WHEN p.is_case = 1 THEN COALESCE(
+        (SELECT stock FROM variant_groups WHERE id = p.case_variant_group_id),
+        (SELECT COALESCE(v.stock, s.stock) FROM products s LEFT JOIN variant_groups v ON v.id = s.variant_group_id WHERE s.id = p.case_product_id))
+    ELSE COALESCE(vg.stock, p.stock) END,
+    vg.name, p.sold_by, p.is_case, p.case_qty, p.case_variant_group_id, p.case_product_id";
+
+/// The sizes of the cases that draw on one stock: a single's, or a variant group's (cases of the
+/// group itself and cases of any of its members). Smallest first.
+fn case_sizes(conn: &Connection, product_id: Option<i64>, group_id: Option<i64>) -> Result<Vec<f64>, StorageError> {
+    let group_id = match (group_id, product_id) {
+        (Some(g), _) => Some(g),
+        (None, Some(p)) => conn.query_row("SELECT variant_group_id FROM products WHERE id = ?1", [p], |r| r.get(0)).optional().map_err(storage)?.flatten(),
+        (None, None) => None,
+    };
+    let (cond, id) = match group_id {
+        Some(g) => ("(case_variant_group_id = ?1 OR case_product_id IN (SELECT id FROM products WHERE variant_group_id = ?1))", g),
+        None => ("case_product_id = ?1", product_id.unwrap_or(0)),
+    };
+    let mut stmt = conn
+        .prepare(&format!("SELECT DISTINCT case_qty FROM products WHERE is_case = 1 AND case_qty > 0 AND {cond} ORDER BY case_qty"))
+        .map_err(storage)?;
+    let sizes = stmt.query_map([id], |r| r.get::<_, f64>(0)).map_err(storage)?.collect::<Result<Vec<_>, _>>().map_err(storage)?;
+    Ok(sizes.into_iter().map(clean_qty).collect())
+}
+
+fn with_sizes(conn: &Connection, mut row: StockRow) -> Result<StockRow, StorageError> {
+    if row.case.is_none() {
+        row.sizes = case_sizes(conn, Some(row.id), None)?;
+    }
+    Ok(row)
+}
 
 /// Reason text kept with the history: trimmed, never empty, short.
 fn clean_reason(reason: &str) -> String {
-    let r: String = reason.trim().chars().take(40).collect();
+    let r: String = reason.trim().chars().take(60).collect();
     if r.is_empty() { "Other".to_string() } else { r }
 }
 
@@ -111,7 +156,8 @@ impl StockRepository for ProductsDb {
         // All: every product that isn't a case (a variant member shows its group's stock).
         // Low / Out: products with their own stock; their groups' pools have their own list.
         let (cond, order, mut params): (&str, &str, Vec<Value>) = match filter {
-            StockFilter::All => ("p.is_case = 0", "p.name COLLATE NOCASE, p.id", Vec::new()),
+            // a search also finds cases, so one can be picked (or scanned) to adjust what is inside
+            StockFilter::All => (if q.search.trim().is_empty() { "p.is_case = 0" } else { "1" }, "p.name COLLATE NOCASE, p.id", Vec::new()),
             StockFilter::Low => (
                 "p.is_case = 0 AND p.variant_group_id IS NULL AND p.stock > 0 AND p.stock <= ?",
                 "p.stock, p.name COLLATE NOCASE, p.id",
@@ -139,6 +185,7 @@ impl StockRepository for ProductsDb {
             .map_err(storage)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
+        let rows = rows.into_iter().map(|r| with_sizes(&conn, r)).collect::<Result<Vec<_>, _>>()?;
         Ok(ListPage { rows, total: total.max(0) as u64 })
     }
 
@@ -152,25 +199,32 @@ impl StockRepository for ProductsDb {
             .prepare("SELECT id, name, stock, (SELECT sold_by FROM products WHERE variant_group_id = variant_groups.id LIMIT 1) FROM variant_groups WHERE name LIKE ?1 ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT ?2 OFFSET ?3")
             .map_err(storage)?;
         let rows = stmt
-            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default() }))
+            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default(), sizes: Vec::new() }))
             .map_err(storage)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
+        let rows = rows
+            .into_iter()
+            .map(|p| case_sizes(&conn, None, Some(p.id)).map(|sizes| PoolRow { sizes, ..p }))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(ListPage { rows, total: total.max(0) as u64 })
     }
 
     fn stock_of(&self, product_id: i64) -> Result<Option<StockRow>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
-        conn.query_row(&format!("{SELECT_ROW}{PRODUCT_JOINS} WHERE p.id = ?1"), [product_id], stock_row).optional().map_err(storage)
+        let row = conn.query_row(&format!("{SELECT_ROW}{PRODUCT_JOINS} WHERE p.id = ?1"), [product_id], stock_row).optional().map_err(storage)?;
+        row.map(|r| with_sizes(&conn, r)).transpose()
     }
 
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
-        conn.query_row("SELECT id, name, stock, (SELECT sold_by FROM products WHERE variant_group_id = variant_groups.id LIMIT 1) FROM variant_groups WHERE id = ?1", [group_id], |r| {
-            Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default() })
-        })
-        .optional()
-        .map_err(storage)
+        let row = conn
+            .query_row("SELECT id, name, stock, (SELECT sold_by FROM products WHERE variant_group_id = variant_groups.id LIMIT 1) FROM variant_groups WHERE id = ?1", [group_id], |r| {
+                Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default(), sizes: Vec::new() })
+            })
+            .optional()
+            .map_err(storage)?;
+        row.map(|p| case_sizes(&conn, None, Some(p.id)).map(|sizes| PoolRow { sizes, ..p })).transpose()
     }
 
     fn stock_changes_by(&self, user_id: i64) -> Result<u64, StorageError> {

@@ -5,8 +5,8 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, OutlineButton, Field, FieldLabel, SmallButton, Select, SearchBar, PagerBar } from "widgets.slint";
 
-export struct StockRowData { id: int, name: string, group: string, stock: string, level: int, note: string }
-export struct PoolRowData { id: int, name: string, stock: string, level: int }
+export struct StockRowData { id: int, name: string, group: string, stock: string, cases: string, level: int, note: string }
+export struct PoolRowData { id: int, name: string, stock: string, cases: string, level: int }
 export struct HistoryRowData { change: string, up: bool, reason: string, by: string, at: string }
 
 component LevelText inherits Text {
@@ -27,6 +27,7 @@ component HeaderText inherits Text {
 
 export component StockPage inherits Rectangle {
     in property <string> alert;
+    in property <string> notice;
     in property <[StockRowData]> rows;
     in-out property <string> search;
     in-out property <int> filter-index;
@@ -105,7 +106,10 @@ export component StockPage inherits Rectangle {
                             ui-scale: 0.85;
                             text <=> root.search;
                             placeholder: "Search by name, barcode or group...";
-                            accepted => { root.search-submitted(); }
+                            accepted => {
+                                root.search-submitted();
+                                self.select-all(); // the next scan replaces it
+                            }
                         }
                         Select {
                             width: 150px;
@@ -129,10 +133,11 @@ export component StockPage inherits Rectangle {
                             spacing: 8px;
                             HeaderText { text: "PRODUCT"; horizontal-stretch: 1; }
                             HeaderText { text: "GROUP"; width: 120px; }
-                            HeaderText { text: "STOCK"; width: 70px; horizontal-alignment: right; }
+                            HeaderText { text: "STOCK"; width: 120px; horizontal-alignment: right; }
                             HeaderText { text: "ACTIONS"; width: 130px; horizontal-alignment: center; }
                         }
                     }
+                    if root.notice != "" : Text { text: root.notice; color: #6B4309; font-size: 12px; font-weight: 600; wrap: word-wrap; }
                     ListView {
                         vertical-stretch: 1;
                         for r in root.rows : Rectangle {
@@ -153,7 +158,12 @@ export component StockPage inherits Rectangle {
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                                 Text { text: r.group; width: 120px; font-size: 12px; color: Theme.muted; vertical-alignment: center; overflow: elide; }
-                                LevelText { width: 70px; text: r.stock; level: r.level; }
+                                VerticalLayout {
+                                    width: 120px;
+                                    alignment: center;
+                                    LevelText { text: r.stock; level: r.level; }
+                                    if r.cases != "" : Text { text: r.cases; font-size: 10px; color: Theme.muted; horizontal-alignment: right; overflow: elide; }
+                                }
                                 Rectangle {
                                     width: 130px;
                                     HorizontalLayout {
@@ -201,7 +211,7 @@ export component StockPage inherits Rectangle {
 
             // ── variant groups: shared stock ──
             Rectangle {
-                width: 350px;
+                width: 380px;
                 background: white;
                 border-radius: 10px;
                 border-width: 1px;
@@ -232,7 +242,12 @@ export component StockPage inherits Rectangle {
                                 padding-right: 2px;
                                 spacing: 6px;
                                 Text { text: p.name; font-size: 12px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                LevelText { width: 44px; text: p.stock; level: p.level; }
+                                VerticalLayout {
+                                    width: 80px;
+                                    alignment: center;
+                                    LevelText { text: p.stock; level: p.level; }
+                                    if p.cases != "" : Text { text: p.cases; font-size: 9px; color: Theme.muted; horizontal-alignment: right; overflow: elide; }
+                                }
                                 Rectangle {
                                     width: 56px;
                                     SmallButton {
@@ -287,12 +302,17 @@ export component AdjustDialog inherits Rectangle {
     in property <string> current;
     in property <int> level;
     in property <string> note;
+    in property <[string]> by-options;
+    in-out property <int> by-index;
+    in property <bool> by-case;
+    in property <string> preview;
     in-out property <string> qty;
     in-out property <int> reason-index;
     in property <[string]> reasons;
     in property <string> feedback;
     in property <bool> feedback-ok;
 
+    callback changed();
     callback add();
     callback remove();
     callback history();
@@ -334,12 +354,20 @@ export component AdjustDialog inherits Rectangle {
                 if root.note != "" : Text { text: root.note; font-size: 11px; color: #6B4309; wrap: word-wrap; }
                 Rectangle { height: 4px; }
 
-                FieldLabel { text: "Quantity"; }
+                FieldLabel { text: "Add by"; }
+                Select {
+                    options: root.by-options;
+                    index <=> root.by-index;
+                    selected(i) => { root.changed(); }
+                }
+                FieldLabel { text: root.by-case ? "Number of cases" : "Quantity"; }
                 qty-field := Field {
                     text <=> root.qty;
-                    placeholder: "e.g. 12";
+                    placeholder: root.by-case ? "e.g. 3" : "e.g. 12";
+                    edited(t) => { root.changed(); }
                     accepted => { root.add(); }
                 }
+                if root.preview != "" : Text { text: root.preview; font-size: 12px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
                 FieldLabel { text: "Reason"; }
                 Select {
                     options: root.reasons;
