@@ -15,6 +15,7 @@ use pos_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
+use crate::product_stock;
 use crate::{supervisor::Ctx, SupervisorWindow};
 
 /// What the Yes/No box that is currently open is asking.
@@ -85,6 +86,8 @@ struct Form {
     /// What the case is made of, and how it is shown on the picker button.
     case_parent: Option<(CaseLink, String)>,
     case_chooser: Option<CaseChooser>,
+    /// Whose stock the stock box changes (`None` = adding a product).
+    stock: Option<product_stock::Target>,
     /// The product being edited (`None` = adding).
     editing: Option<ProductDetail>,
     groups: Vec<Group>,
@@ -107,6 +110,8 @@ struct Env {
     reload: Rc<dyn Fn()>,
     /// The action of a Yes/No box some other page opened (Groups & Discounts).
     slot: crate::groups::ConfirmSlot,
+    /// Who stock changes are recorded against.
+    user_id: i64,
 }
 
 fn cost_text(cents: i64) -> String {
@@ -600,6 +605,9 @@ impl Env {
         self.recalc(win);
         self.refresh_discount_summary(win);
         self.check_barcodes(win);
+        let id = self.form.borrow().editing.as_ref().map(|p| p.id);
+        let stock = product_stock::open(win, &self.ctx, id);
+        self.form.borrow_mut().stock = stock;
         win.set_form_open(true);
     }
 
@@ -1358,7 +1366,7 @@ impl Env {
 }
 
 /// Connects the dialog and the row actions of the Products page to storage.
-pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: crate::groups::ConfirmSlot) {
+pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: crate::groups::ConfirmSlot, user_id: i64) {
     let env = Env {
         weak: win.as_weak(),
         ctx,
@@ -1368,6 +1376,7 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
             join_ok: false,
             case_parent: None,
             case_chooser: None,
+            stock: None,
             editing: None,
             groups: Vec::new(),
             levels: Vec::new(),
@@ -1380,6 +1389,7 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
         })),
         reload,
         slot,
+        user_id,
     };
 
     let e = env.clone();
@@ -1405,6 +1415,26 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
         })
     });
 
+    let e = env.clone();
+    win.on_form_stock_changed(move || {
+        e.with(|e, w| {
+            let target = e.form.borrow().stock;
+            if let Some(target) = target {
+                product_stock::preview(w, &e.ctx, target);
+            }
+        })
+    });
+    let e = env.clone();
+    win.on_form_stock_adjust(move |add| {
+        e.with(|e, w| {
+            let target = e.form.borrow().stock;
+            if let Some(target) = target {
+                if product_stock::adjust(w, &e.ctx, target, e.user_id, add) {
+                    (e.reload)();
+                }
+            }
+        })
+    });
     let e = env.clone();
     win.on_form_pack_changed(move || e.with(|e, w| e.recalc(w)));
     let e = env.clone();

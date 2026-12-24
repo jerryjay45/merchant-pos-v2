@@ -283,7 +283,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, on_logout: impl Fn() + 'static) -> Resul
             }
         })
     };
-    product_form::wire(&win, ctx, reload, confirm_slot.clone());
+    product_form::wire(&win, ctx, reload, confirm_slot.clone(), user.id);
 
     // Logging out with edits that were never saved asks first (like the Python app).
     let on_logout = std::rc::Rc::new(on_logout);

@@ -27,6 +27,7 @@ mod stock_settings;
 mod users_page;
 mod stock;
 mod product_form;
+mod product_stock;
 mod quick_keys;
 mod supervisor;
 
@@ -477,6 +478,83 @@ mod ui_tests {
         win.set_form_pk_barcode("E2".into());
         win.invoke_form_save();
         assert!(win.get_form_error().contains("whole number"), "{}", win.get_form_error());
+    }
+
+    fn edit_product_adds_and_removes_stock_by_units_cases_and_shared_group() {
+        use pos_core::{GroupKind, StockRepository};
+        let (win, ctx) = window();
+        let history = |id: i64| ctx.products.product_history(id, 20).unwrap().rows;
+        let stock = |id: i64| ctx.products.stock_of(id).unwrap().unwrap().stock;
+
+        // a new product has no stock box
+        win.invoke_add_product();
+        assert!(!win.get_form_stock_on());
+        win.invoke_form_cancel();
+
+        let single = ctx.products.save(None, &pw("S1", "COLA", 100, 150), None, 0.1).unwrap().id;
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_stock_on() && !win.get_form_stock_saved_case());
+        win.set_form_stock_qty("10".into());
+        win.invoke_form_stock_changed();
+        assert_eq!(win.get_form_stock_preview().to_string(), "Stock 0 \u{2192} 10 when added");
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(single), 10.0);
+        assert_eq!(win.get_form_stock_qty().to_string(), "", "a second click can't apply it twice");
+        win.invoke_form_stock_adjust(true);
+        assert!(!win.get_form_stock_feedback_ok());
+        win.set_form_stock_qty("2.5".into());
+        win.set_form_stock_reason_index(1);
+        win.invoke_form_stock_adjust(false);
+        assert_eq!(stock(single), 7.5);
+        assert_eq!(history(single).len(), 2);
+        // Cancel keeps the changes, and Save doesn't overwrite them
+        win.invoke_form_cancel();
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_stock_current().starts_with("7.5"), "{}", win.get_form_stock_current());
+        win.invoke_form_save();
+        assert_eq!(stock(single), 7.5);
+
+        // a case changes the single inside, by number of cases
+        win.invoke_add_product();
+        win.set_form_barcode("C1".into());
+        win.set_form_name("COLA CASE".into());
+        win.set_form_cost("24.00".into());
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        win.set_form_case_units("24".into());
+        win.set_form_sg_name("COLA CAN".into());
+        win.set_form_sg_barcode("S2".into());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        let (case, can) = (id_of(&ctx, "C1"), id_of(&ctx, "S2"));
+        win.invoke_edit_product(case as i32);
+        assert!(win.get_form_stock_on() && win.get_form_stock_saved_case() && win.get_form_stock_linked());
+        win.set_form_stock_qty("1.5".into());
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(can), 0.0, "whole cases only");
+        win.set_form_stock_qty("3".into());
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(can), 72.0);
+        assert!(history(can)[0].reason.contains("3 cases \u{d7} 24"), "{}", history(can)[0].reason);
+        win.invoke_form_cancel();
+
+        // a variant-group member changes the whole group's stock, and says so
+        win.invoke_add_product();
+        win.set_form_barcode("V1".into());
+        win.set_form_name("DOVE".into());
+        win.set_form_cost("4.00".into());
+        win.invoke_form_pick_variant();
+        win.set_chooser_search("DOVES".into());
+        win.invoke_chooser_searched("DOVES".into());
+        win.invoke_chooser_create();
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        win.invoke_edit_product(id_of(&ctx, "V1") as i32);
+        assert!(win.get_form_stock_note().contains("whole group"), "{}", win.get_form_stock_note());
+        win.set_form_stock_qty("5".into());
+        win.invoke_form_stock_adjust(true);
+        let group = ctx.products.price_groups(GroupKind::Variant).unwrap()[0].id;
+        assert_eq!(ctx.products.pool_of(group).unwrap().unwrap().stock, 5.0);
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -1545,6 +1623,7 @@ mod ui_tests {
             ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
+            ("edit_product_adds_and_removes_stock_by_units_cases_and_shared_group", edit_product_adds_and_removes_stock_by_units_cases_and_shared_group),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),

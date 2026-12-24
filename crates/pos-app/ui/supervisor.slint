@@ -526,6 +526,19 @@ export component SupervisorWindow inherits Window {
     in property <string> form-sg-barcode-warning;
     in property <string> form-pk-barcode-warning;
     callback form-unlink();
+    in property <bool> form-stock-on;
+    in property <bool> form-stock-saved-case;
+    in property <bool> form-stock-linked;
+    in property <string> form-stock-current;
+    in property <string> form-stock-note;
+    in property <string> form-stock-preview;
+    in property <string> form-stock-feedback;
+    in property <bool> form-stock-feedback-ok;
+    in-out property <string> form-stock-qty;
+    in-out property <int> form-stock-reason-index;
+    in property <[string]> form-stock-reasons;
+    callback form-stock-changed();
+    callback form-stock-adjust(bool);
     in property <string> form-price-text;
     in property <string> form-price-hint;
     in property <string> form-error;
@@ -978,6 +991,19 @@ export component SupervisorWindow inherits Window {
         sg-barcode-warning: root.form-sg-barcode-warning;
         pk-barcode-warning: root.form-pk-barcode-warning;
         unlink => { root.form-unlink(); }
+        stock-on: root.form-stock-on;
+        stock-saved-case: root.form-stock-saved-case;
+        stock-linked: root.form-stock-linked;
+        stock-current: root.form-stock-current;
+        stock-note: root.form-stock-note;
+        stock-preview: root.form-stock-preview;
+        stock-feedback: root.form-stock-feedback;
+        stock-feedback-ok: root.form-stock-feedback-ok;
+        stock-reasons: root.form-stock-reasons;
+        stock-qty <=> root.form-stock-qty;
+        stock-reason-index <=> root.form-stock-reason-index;
+        stock-changed => { root.form-stock-changed(); }
+        stock-adjust(add) => { root.form-stock-adjust(add); }
         case-link-index <=> root.form-case-link-index;
         case-link-name: root.form-case-link-name;
         case-units <=> root.form-case-units;
