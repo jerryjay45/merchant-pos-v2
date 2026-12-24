@@ -537,6 +537,41 @@ mod ui_tests {
     }
     /// Slint's platform belongs to the thread that set it, and the test harness gives every test its
     /// own thread, so all the UI scenarios run one after another from `ui_scenarios` below.
+    fn a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price() {
+        let (win, ctx) = window();
+        ctx.products.add(&pw("TAKEN1", "OLD COLA", 100, 150), 0.10).unwrap();
+        ctx.products.add(&pw("NOCOST", "NO COST", 0, 8000), 0.10).unwrap();
+
+        win.invoke_add_product();
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+        win.set_form_barcode("taken1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_barcode_warning().contains("already used by OLD COLA"), "{}", win.get_form_barcode_warning());
+        win.set_form_barcode("FREE1".into());
+        win.invoke_form_barcode_changed();
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+
+        // the new single's box: taken by another product, or the same as this one's
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        win.set_form_sg_barcode("FREE1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_sg_barcode_warning().contains("Same barcode"), "{}", win.get_form_sg_barcode_warning());
+        win.set_form_sg_barcode("TAKEN1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_sg_barcode_warning().contains("OLD COLA"));
+        win.invoke_form_cancel();
+
+        // its own barcode is not "taken", and saving with no cost keeps the price
+        let id = id_of(&ctx, "NOCOST");
+        win.invoke_edit_product(id as i32);
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+        assert!(win.get_form_price_text().contains("80.00"), "{}", win.get_form_price_text());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        assert_eq!(ctx.products.get(id).unwrap().unwrap().price_cents, 8000);
+    }
+
     fn init_backend() {
         use std::cell::Cell;
         thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
@@ -895,6 +930,22 @@ mod ui_tests {
         win.set_adj_qty("6".into());
         win.invoke_adj_remove();
         assert_eq!(win.get_adj_feedback().to_string(), "Removed 6. Stock is now -0.5 (oversold by 0.5).");
+        win.invoke_adj_close();
+
+        // a weighed product shows its unit and takes a part weight
+        let mut sugar = pw("W", "SUGAR BULK", 100, 150);
+        sugar.sold_by = pos_core::quantity::SoldBy::from_index(1);
+        let sugar_id = ctx.products.add(&sugar, 0.10).unwrap();
+        win.invoke_page_selected("stock".into());
+        pump();
+        win.invoke_st_adjust(sugar_id as i32);
+        win.set_adj_qty("2.5".into());
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_current().to_string(), "2.5 lb");
+        pump(); // the list behind the dialog reloads, and may order itself differently
+        let rows = win.get_st_rows();
+        let listed = (0..rows.row_count()).filter_map(|i| rows.row_data(i)).find(|r| r.name == "SUGAR BULK").unwrap();
+        assert_eq!(listed.stock.to_string(), "2.5 lb \u{26a0}");
         win.invoke_adj_close();
     }
 
@@ -1318,6 +1369,7 @@ mod ui_tests {
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),

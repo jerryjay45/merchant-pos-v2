@@ -513,6 +513,10 @@ export component SupervisorWindow inherits Window {
     in property <string> form-pk-hint;
     callback form-pack-changed();
     callback form-generate-barcode(int);
+    callback form-barcode-changed();
+    in property <string> form-barcode-warning;
+    in property <string> form-sg-barcode-warning;
+    in property <string> form-pk-barcode-warning;
     callback form-unlink();
     in property <string> form-price-text;
     in property <string> form-price-hint;
@@ -952,6 +956,10 @@ export component SupervisorWindow inherits Window {
         pk-hint: root.form-pk-hint;
         pack-changed => { root.form-pack-changed(); }
         generate-barcode(w) => { root.form-generate-barcode(w); }
+        barcode-changed => { root.form-barcode-changed(); }
+        barcode-warning: root.form-barcode-warning;
+        sg-barcode-warning: root.form-sg-barcode-warning;
+        pk-barcode-warning: root.form-pk-barcode-warning;
         unlink => { root.form-unlink(); }
         case-link-index <=> root.form-case-link-index;
         case-link-name: root.form-case-link-name;

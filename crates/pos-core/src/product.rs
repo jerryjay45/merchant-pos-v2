@@ -111,6 +111,8 @@ pub trait ProductRepository: Send + Sync {
     fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError>;
     /// Is this barcode already used by a product? (For the Generate button.)
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError>;
+    /// The id and name of the product that has this barcode.
+    fn barcode_owner(&self, barcode: &str) -> Result<Option<(i64, String)>, StorageError>;
     /// Returns false when the product doesn't exist.
     fn delete(&self, id: i64) -> Result<bool, StorageError>;
 }
@@ -154,6 +156,9 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn barcode_exists(&self, barcode: &str) -> Result<bool, StorageError> {
         (**self).barcode_exists(barcode)
+    }
+    fn barcode_owner(&self, barcode: &str) -> Result<Option<(i64, String)>, StorageError> {
+        (**self).barcode_owner(barcode)
     }
     fn case_parent_candidates(&self, search: &str, exclude_id: Option<i64>, limit: u32) -> Result<Vec<ProductRow>, StorageError> {
         (**self).case_parent_candidates(search, exclude_id, limit)

@@ -382,6 +382,13 @@ impl ProductRepository for ProductsDb {
             .map_err(storage)
     }
 
+    fn barcode_owner(&self, barcode: &str) -> Result<Option<(i64, String)>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row("SELECT id, name FROM products WHERE barcode = ?1", [pos_core::clean_code(barcode)], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(storage)
+    }
+
     fn group_sold_by(&self, kind: GroupKind, id: i64) -> Result<Option<SoldBy>, StorageError> {
         let column = match kind {
             GroupKind::Alias => "alias_group_id",

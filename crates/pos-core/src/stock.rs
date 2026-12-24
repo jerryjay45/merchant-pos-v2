@@ -7,7 +7,7 @@
 use crate::{
     catalog::{ListPage, ListQuery},
     product_edit::ProductError,
-    quantity::{clean_qty, fmt_qty},
+    quantity::{clean_qty, fmt_qty, parse_decimal_qty},
     repo::StorageError,
 };
 
@@ -56,30 +56,38 @@ pub enum StockFilter {
 /// Why stock was changed; kept with each adjustment.
 pub const REASONS: [&str; 5] = ["Restock", "Damaged / Lost", "Correction", "Return", "Other"];
 
-/// Text typed in the quantity box -> 1 to 99,999.
-pub fn parse_qty(text: &str) -> Result<u32, String> {
-    let n: u32 = text.trim().parse().map_err(|_| "Enter the quantity as a whole number, like 12.".to_string())?;
-    if !(1..=MAX_ADJUST).contains(&n) {
-        return Err(format!("The quantity must be between 1 and {MAX_ADJUST}."));
+/// Text typed in the quantity box -> more than 0 up to 99,999, to three decimals, so a weighed
+/// product can be restocked by 2.5 (like the Python quantity box).
+pub fn parse_qty(text: &str) -> Result<f64, String> {
+    let n = clean_qty(parse_decimal_qty(text).ok_or_else(|| "Enter the quantity as a number, like 12 or 2.5.".to_string())?);
+    if n <= 0.0 || n > f64::from(MAX_ADJUST) {
+        return Err(format!("The quantity must be more than 0 and at most {MAX_ADJUST}."));
     }
     Ok(n)
 }
 
-/// Stock as the lists show it (same as the Python Stock tab): `Out` at 0, `-3 Over` when it has
-/// been oversold, `4 \u{26a0}` when low, a plain number otherwise.
-pub fn stock_text(stock: f64, threshold: i64) -> String {
+/// Stock as the lists show it (as the Python Stock tab does, plus the unit of a weighed product):
+/// `Out` at 0, `-3 Over` when it has been oversold, `4 \u{26a0}` when low, a plain number
+/// otherwise. `unit` is "lb", "kg", or "" for items sold by the piece.
+pub fn stock_text(stock: f64, threshold: i64, unit: &str) -> String {
     let stock = clean_qty(stock);
+    let amount = with_unit(stock, unit);
     match StockLevel::of(stock, threshold) {
-        StockLevel::Out if stock < 0.0 => format!("{} Over", fmt_qty(stock)),
+        StockLevel::Out if stock < 0.0 => format!("{amount} Over"),
         StockLevel::Out => "Out".to_string(),
-        StockLevel::Low => format!("{} \u{26a0}", fmt_qty(stock)),
-        StockLevel::Ok => fmt_qty(stock),
+        StockLevel::Low => format!("{amount} \u{26a0}"),
+        StockLevel::Ok => amount,
     }
 }
 
-/// Stock in a sentence or a field: `12`, or `-3 (oversold)`.
-pub fn stock_words(stock: f64) -> String {
-    if stock < 0.0 { format!("{} (oversold)", fmt_qty(stock)) } else { fmt_qty(stock) }
+/// Stock in a sentence or a field: `12`, `2.5 lb`, or `-3 (oversold)`.
+pub fn stock_words(stock: f64, unit: &str) -> String {
+    let amount = with_unit(stock, unit);
+    if stock < 0.0 { format!("{amount} (oversold)") } else { amount }
+}
+
+fn with_unit(stock: f64, unit: &str) -> String {
+    if unit.is_empty() { fmt_qty(stock) } else { format!("{} {unit}", fmt_qty(stock)) }
 }
 
 /// A product in the stock list. `stock` is the effective stock: a variant-group member shows the
@@ -91,6 +99,8 @@ pub struct StockRow {
     /// Markup group name ("" = none).
     pub group: String,
     pub stock: f64,
+    /// "lb" or "kg" for a weighed product, "" otherwise.
+    pub unit: String,
     /// The variant group whose stock this product shares.
     pub shared_with: Option<String>,
 }
@@ -101,6 +111,8 @@ pub struct PoolRow {
     pub id: i64,
     pub name: String,
     pub stock: f64,
+    /// "lb" or "kg" for a weighed group, "" otherwise.
+    pub unit: String,
 }
 
 /// What the alert bar above the lists is built from.
@@ -259,9 +271,10 @@ mod tests {
 
     #[test]
     fn quantity_text() {
-        assert_eq!(parse_qty(" 12 "), Ok(12));
-        assert_eq!(parse_qty("99999"), Ok(99_999));
-        for bad in ["", "0", "-4", "1.5", "abc", "100000"] {
+        assert_eq!(parse_qty(" 12 "), Ok(12.0));
+        assert_eq!(parse_qty("99999"), Ok(99_999.0));
+        assert_eq!((parse_qty("2.5"), parse_qty(" .5 "), parse_qty("1,5")), (Ok(2.5), Ok(0.5), Ok(1.5)));
+        for bad in ["", "0", "0.0001", "-4", "1.2.3", "abc", "100000"] {
             assert!(parse_qty(bad).is_err(), "{bad:?}");
         }
     }
@@ -283,20 +296,24 @@ mod tests {
 
     #[test]
     fn stock_as_the_lists_show_it() {
-        assert_eq!(stock_text(40.0, 5), "40");
-        assert_eq!(stock_text(6.0, 5), "6");
-        assert_eq!(stock_text(5.0, 5), "5 \u{26a0}");
-        assert_eq!(stock_text(1.0, 5), "1 \u{26a0}");
-        assert_eq!(stock_text(0.0, 5), "Out");
-        assert_eq!(stock_text(-3.0, 5), "-3 Over");
+        assert_eq!(stock_text(40.0, 5, ""), "40");
+        assert_eq!(stock_text(6.0, 5, ""), "6");
+        assert_eq!(stock_text(5.0, 5, ""), "5 \u{26a0}");
+        assert_eq!(stock_text(1.0, 5, ""), "1 \u{26a0}");
+        assert_eq!(stock_text(0.0, 5, ""), "Out");
+        assert_eq!(stock_text(-3.0, 5, ""), "-3 Over");
         // decimals read the way people write them, and a fraction is still "low" (never "Out")
-        assert_eq!(stock_text(3.5, 5), "3.5 \u{26a0}");
-        assert_eq!(stock_text(0.5, 5), "0.5 \u{26a0}");
-        assert_eq!(stock_text(7.25, 5), "7.25");
-        assert_eq!(stock_text(-0.5, 5), "-0.5 Over");
-        assert_eq!(stock_text(0.1 + 0.2 + 5.7, 5), "6", "float noise never shows");
-        assert_eq!(stock_words(-0.5), "-0.5 (oversold)");
-        assert_eq!((stock_words(12.0).as_str(), stock_words(0.0).as_str(), stock_words(-3.0).as_str()), ("12", "0", "-3 (oversold)"));
+        assert_eq!(stock_text(3.5, 5, ""), "3.5 \u{26a0}");
+        assert_eq!(stock_text(0.5, 5, ""), "0.5 \u{26a0}");
+        assert_eq!(stock_text(7.25, 5, ""), "7.25");
+        assert_eq!(stock_text(-0.5, 5, ""), "-0.5 Over");
+        assert_eq!(stock_text(2.5, 5, "lb"), "2.5 lb \u{26a0}");
+        assert_eq!(stock_text(18.5, 5, "kg"), "18.5 kg");
+        assert_eq!(stock_text(-1.0, 5, "lb"), "-1 lb Over");
+        assert_eq!(stock_text(0.0, 5, "lb"), "Out");
+        assert_eq!(stock_text(0.1 + 0.2 + 5.7, 5, ""), "6", "float noise never shows");
+        assert_eq!(stock_words(-0.5, ""), "-0.5 (oversold)");
+        assert_eq!((stock_words(12.0, "").as_str(), stock_words(0.0, "").as_str(), stock_words(-3.0, "").as_str()), ("12", "0", "-3 (oversold)"));
     }
 
     #[test]

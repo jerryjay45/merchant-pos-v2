@@ -27,10 +27,11 @@ fn stock_row(r: &rusqlite::Row) -> rusqlite::Result<StockRow> {
         group: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
         stock: r.get::<_, f64>(3)?,
         shared_with: r.get(4)?,
+        unit: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
     })
 }
 
-const SELECT_ROW: &str = "SELECT p.id, p.name, g.name, COALESCE(vg.stock, p.stock), vg.name";
+const SELECT_ROW: &str = "SELECT p.id, p.name, g.name, COALESCE(vg.stock, p.stock), vg.name, p.sold_by";
 
 /// Reason text kept with the history: trimmed, never empty, short.
 fn clean_reason(reason: &str) -> String {
@@ -148,10 +149,10 @@ impl StockRepository for ProductsDb {
             .query_row("SELECT COUNT(*) FROM variant_groups WHERE name LIKE ?1 ESCAPE '\\'", [&like], |r| r.get(0))
             .map_err(storage)?;
         let mut stmt = conn
-            .prepare("SELECT id, name, stock FROM variant_groups WHERE name LIKE ?1 ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT ?2 OFFSET ?3")
+            .prepare("SELECT id, name, stock, (SELECT sold_by FROM products WHERE variant_group_id = variant_groups.id LIMIT 1) FROM variant_groups WHERE name LIKE ?1 ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT ?2 OFFSET ?3")
             .map_err(storage)?;
         let rows = stmt
-            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)? }))
+            .query_map(params![like, q.limit, q.offset], |r| Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default() }))
             .map_err(storage)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
@@ -165,8 +166,8 @@ impl StockRepository for ProductsDb {
 
     fn pool_of(&self, group_id: i64) -> Result<Option<PoolRow>, StorageError> {
         let conn = self.conn.lock().map_err(storage)?;
-        conn.query_row("SELECT id, name, stock FROM variant_groups WHERE id = ?1", [group_id], |r| {
-            Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)? })
+        conn.query_row("SELECT id, name, stock, (SELECT sold_by FROM products WHERE variant_group_id = variant_groups.id LIMIT 1) FROM variant_groups WHERE id = ?1", [group_id], |r| {
+            Ok(PoolRow { id: r.get(0)?, name: r.get(1)?, stock: r.get::<_, f64>(2)?, unit: r.get::<_, Option<String>>(3)?.unwrap_or_default() })
         })
         .optional()
         .map_err(storage)

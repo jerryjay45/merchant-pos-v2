@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use pos_core::{
     quantity::{parse_decimal_qty, SoldBy},
     case_preview, fmt_percent, format_money, free_in_store_barcode, join_question, parse_cost, parse_date, price_case,
-    price_from_markup, price_hint, savings_cents, single_preview, warnings_for_edit, CaseLink, CaseSetting, ConfigRepository,
+    barcode_warning, form_price, price_hint, savings_cents, single_preview, warnings_for_edit, CaseLink, CaseSetting, ConfigRepository,
     DiscountLevel, DiscountSetting, Group, GroupKind, JoinGroup, Master, Membership, NewCase, NewGroupCase, NewSingle, PackInfo, PackRole,
     Packaging, PriceGroup, PriceMode, ProductDetail, ProductDraft, ProductRepository, ProductWrite, SingleMode,
     SlotSetting, SlotSource, Unit,
@@ -308,7 +308,12 @@ impl Env {
                 return b.price_cents;
             }
         }
-        price_from_markup(cost_cents, self.group_markup(win.get_form_group_index()).unwrap_or(0.0))
+        form_price(cost_cents, self.group_markup(win.get_form_group_index()).unwrap_or(0.0), self.kept_price_cents())
+    }
+
+    /// What a product with no cost keeps: the price it already had.
+    fn kept_price_cents(&self) -> i64 {
+        self.form.borrow().editing.as_ref().map_or(0, |p| p.price_cents)
     }
 
     fn recalc_regular(&self, win: &SupervisorWindow) {
@@ -352,8 +357,13 @@ impl Env {
                     return;
                 }
                 let markup = self.group_markup(win.get_form_group_index()).unwrap_or(0.0);
-                win.set_form_price_text(format_money(price_from_markup(cost, markup), &symbol).into());
-                let mut hint = price_hint(cost, markup, &symbol);
+                let kept = self.kept_price_cents();
+                win.set_form_price_text(format_money(form_price(cost, markup, kept), &symbol).into());
+                let mut hint = if cost <= 0 && kept > 0 {
+                    "No cost, so the price stays as it is.".to_string()
+                } else {
+                    price_hint(cost, markup, &symbol)
+                };
                 if let Some(b) = &self.form.borrow().baseline {
                     if !hint.is_empty() {
                         hint.push_str("   ·   ");
@@ -589,6 +599,7 @@ impl Env {
         self.show_group_names(win);
         self.recalc(win);
         self.refresh_discount_summary(win);
+        self.check_barcodes(win);
         win.set_form_open(true);
     }
 
@@ -754,9 +765,13 @@ impl Env {
         win.set_form_case_link_name(name.into());
     }
 
-    /// The case checkbox, "Made of", units or price mode changed.
     /// The type bar, "Made of", units, price mode or discount choice changed.
     fn case_changed(&self, win: &SupervisorWindow) {
+        self.apply_case_change(win);
+        self.check_barcodes(win); // the change may have emptied, filled or locked a barcode box
+    }
+
+    fn apply_case_change(&self, win: &SupervisorWindow) {
         if win.get_form_case() {
             // a case is neither in an alias group nor in a variant group
             {
@@ -1154,6 +1169,9 @@ impl Env {
             Ok(w) => w,
             Err(e) => return win.set_form_error(e.to_string().into()),
         };
+        if cost_cents <= 0 {
+            write.price_cents = self.kept_price_cents();
+        }
         // A case with a typed price keeps exactly that price (its cost still follows the single).
         if let Some(CaseSetting { link: Some(_), mode: PriceMode::Manual, master: Master::Single, .. }) = &write.case {
             match parse_cost(&win.get_form_case_price()) {
@@ -1248,6 +1266,22 @@ impl Env {
         }
     }
 
+    /// Say under each barcode box that its barcode is taken, without waiting for Save.
+    fn check_barcodes(&self, win: &SupervisorWindow) {
+        let own_id = self.form.borrow().editing.as_ref().map(|p| p.id);
+        let warn = |code: SharedString, own: Option<i64>, other: &str| -> SharedString {
+            // a lookup that fails says nothing here; Save still refuses a duplicate
+            let owner = self.ctx.products.barcode_owner(&code).ok().flatten();
+            barcode_warning(&code, own, owner, other).unwrap_or_default().into()
+        };
+        let main = win.get_form_barcode();
+        win.set_form_barcode_warning(warn(main.clone(), own_id, ""));
+        // a locked box shows the product already linked, which is meant to have that barcode
+        let single = if win.get_form_sg_locked() { SharedString::default() } else { win.get_form_sg_barcode() };
+        win.set_form_sg_barcode_warning(warn(single, None, &main));
+        win.set_form_pk_barcode_warning(warn(win.get_form_pk_barcode(), None, &main));
+    }
+
     /// Generate: an in-store barcode no product uses (and not the other barcodes on this form).
     fn generate_barcode(&self, win: &SupervisorWindow, which: i32) {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
@@ -1262,6 +1296,7 @@ impl Env {
             Some(code) => win.set_form_sg_barcode(code.into()),
             None => win.set_form_error("Could not find a free barcode. Try again.".into()),
         }
+        self.check_barcodes(win);
         self.refresh_pk(win);
     }
 
@@ -1374,6 +1409,8 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, reload: Rc<dyn Fn()>, slot: c
     win.on_form_pack_changed(move || e.with(|e, w| e.recalc(w)));
     let e = env.clone();
     win.on_form_generate_barcode(move |which| e.with(|e, w| e.generate_barcode(w, which)));
+    let e = env.clone();
+    win.on_form_barcode_changed(move || e.with(|e, w| e.check_barcodes(w)));
     let e = env.clone();
     win.on_form_unlink(move || e.with(|e, w| e.ask_unlink(w)));
     let e = env.clone();

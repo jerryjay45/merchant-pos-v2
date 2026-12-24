@@ -150,6 +150,28 @@ pub fn price_from_markup(cost_cents: i64, markup: f64) -> i64 {
     (cost_cents as f64 * (1.0 + markup)).round() as i64
 }
 
+/// The price the product form shows and saves. With no cost there is nothing to work from, so the
+/// product keeps the price it had (`kept_cents`, 0 for a new one), as in the Python form.
+pub fn form_price(cost_cents: i64, markup: f64, kept_cents: i64) -> i64 {
+    if cost_cents <= 0 {
+        return kept_cents;
+    }
+    price_from_markup(cost_cents, markup)
+}
+
+/// The warning under a new barcode box, or None when the barcode is free. `owner` is the product
+/// that has it now, `own_id` the product being edited, `other_box` a second new barcode on the form.
+pub fn barcode_warning(code: &str, own_id: Option<i64>, owner: Option<(i64, String)>, other_box: &str) -> Option<String> {
+    let code = crate::packaging::clean_code(code);
+    if code.is_empty() {
+        return None;
+    }
+    match owner {
+        Some((id, name)) if Some(id) != own_id => Some(format!("\u{26a0} Barcode already used by {name}")),
+        _ => (code == crate::packaging::clean_code(other_box)).then(|| "\u{26a0} Same barcode as this product's own".to_string()),
+    }
+}
+
 /// Text typed in the Cost box -> cents, without going through floating point.
 /// Accepts `12`, `12.5`, `12.50`, `.5`, `1,200.00`, `$3.99`; at most two decimals.
 pub fn parse_cost(text: &str) -> Result<i64, ProductError> {
