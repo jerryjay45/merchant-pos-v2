@@ -73,6 +73,19 @@ export global ReceiptState {
     callback logo-remove();
     callback logo-changed();
 
+    // setup file
+    in-out property <bool> io-hardware: true;
+    in-out property <bool> io-name;
+    in-out property <bool> io-business;
+    in-out property <string> io-path;
+    in property <string> io-message;
+    in property <bool> io-failed;
+    in-out property <bool> io-confirm;
+    in property <string> io-summary;
+    callback io-export();
+    callback io-import();
+    callback io-apply();
+
     // the calibration wizard
     in-out property <bool> cal-open;
     in-out property <string> cal-columns;
@@ -209,6 +222,21 @@ export component ReceiptPage inherits Rectangle {
                 }
 
                 Card {
+                    title: "COPY THIS SETUP TO ANOTHER PC";
+                    CheckRow { text: "Printer settings (paper width, feed, margin, cutter…)"; checked <=> ReceiptState.io-hardware; }
+                    CheckRow { text: "Windows printer name (usually leave off)"; checked <=> ReceiptState.io-name; }
+                    CheckRow { text: "Business details (name, address, phone, TRN, footer)"; checked <=> ReceiptState.io-business; }
+                    Hint { text: "Receipt content settings are always included. Passwords and database settings never are. The ticks apply to Export."; }
+                    if !ReceiptState.can-browse : Field { text <=> ReceiptState.io-path; placeholder: "Full path of the setup file (.json)"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        OutlineButton { text: "Export…"; clicked => { ReceiptState.io-export(); } }
+                        OutlineButton { text: "Import…"; clicked => { ReceiptState.io-import(); } }
+                    }
+                    if ReceiptState.io-message != "" : Text { text: ReceiptState.io-message; color: ReceiptState.io-failed ? #C0392B : Theme.green; font-size: 12px; wrap: word-wrap; }
+                }
+
+                Card {
                     title: "LOGO (THIS PC)";
                     Rectangle {
                         height: 110px;
@@ -294,6 +322,35 @@ export component ReceiptPage inherits Rectangle {
                 alignment: start;
                 AmberButton { width: 120px; text: "Save"; clicked => { ReceiptState.save(); } }
                 OutlineButton { width: 180px; text: ReceiptState.kind-index >= 3 ? "Print test report" : "Print test receipt"; clicked => { ReceiptState.test(); } }
+            }
+        }
+    }
+
+    if ReceiptState.io-confirm : Rectangle {
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: min(560px, parent.width - 24px);
+            height: min(480px, parent.height - 24px);
+            background: white;
+            border-radius: 10px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "Import setup"; color: Theme.text; font-size: 17px; font-weight: 700; }
+                ScrollView {
+                    VerticalLayout {
+                        padding-right: 12px;
+                        alignment: start;
+                        Text { text: ReceiptState.io-summary; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    OutlineButton { width: 100px; text: "Cancel"; clicked => { ReceiptState.io-confirm = false; } }
+                    AmberButton { width: 160px; text: "Apply changes"; clicked => { ReceiptState.io-apply(); } }
+                }
             }
         }
     }

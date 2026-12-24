@@ -1,6 +1,6 @@
 //! Printing > Receipt (advanced): the layout settings with a live preview, and the shop logo.
 //! The preview uses what is on screen, saved or not, and is built by the same code that prints.
-//! Also the calibration wizard. Setup export/import is not here yet.
+//! Also the calibration wizard. And copying the setup to another PC.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -14,7 +14,8 @@ use pos_core::{
     printer_setup::detect_result,
     receipt_samples::{preview_lines, sample_biz, SampleKind},
     receipt_settings::{checked_pairs, reset_layout, PAGE_KEYS},
-    ConfigRepository, TaxCurrency,
+    setup_io::{export_setup, plan_import, ImportPlan},
+    BusinessInfo, ConfigRepository, TaxCurrency,
 };
 use pos_print::{
     logo::{import_logo, remove_logo, Logo},
@@ -33,6 +34,8 @@ struct Env {
     printing: Rc<Printing>,
     /// The page's settings as opened or last saved (None until it has been opened).
     clean: Rc<RefCell<Option<Values>>>,
+    /// The import shown for confirmation.
+    pending: Rc<RefCell<Option<ImportPlan>>>,
 }
 
 #[derive(Clone)]
@@ -175,6 +178,8 @@ impl Env {
         s.set_can_browse(cfg!(windows));
         s.set_width_note("".into());
         s.set_cal_open(false);
+        s.set_io_confirm(false);
+        s.set_io_message("".into());
         s.set_logo_path("".into());
         s.set_logo_error("".into());
         self.show(win, &values);
@@ -398,6 +403,108 @@ impl Env {
         }
     }
 
+    // ── setup file ──
+
+    fn io_say(&self, win: &SupervisorWindow, ok: bool, text: &str) {
+        let s = win.global::<ReceiptState>();
+        s.set_io_failed(!ok);
+        s.set_io_message(text.into());
+    }
+
+    /// The file to use: the Windows file box, or elsewhere the path typed on the page.
+    #[cfg(windows)]
+    fn setup_file(&self, _win: &SupervisorWindow, save: bool) -> Option<std::path::PathBuf> {
+        let dialog = rfd::FileDialog::new().add_filter("Receipt setup", &["json"]);
+        if save {
+            dialog.set_title("Export receipt setup").set_file_name("receipt-setup.json").save_file()
+        } else {
+            dialog.set_title("Import receipt setup").pick_file()
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn setup_file(&self, win: &SupervisorWindow, _save: bool) -> Option<std::path::PathBuf> {
+        let typed = win.global::<ReceiptState>().get_io_path();
+        let typed = typed.trim().trim_matches('"');
+        if typed.is_empty() {
+            self.io_say(win, false, "Type the file's full path first.");
+            return None;
+        }
+        Some(typed.into())
+    }
+
+    /// Exports what is on screen, saved or not (as Python does).
+    fn export(&self, win: &SupervisorWindow) {
+        let s = win.global::<ReceiptState>();
+        let text = self.collected(win).and_then(|values| {
+            let business = if s.get_io_business() { Some(self.ctx.config.business_details().map_err(|e| e.to_string())?) } else { None };
+            Ok(export_setup(&values, s.get_io_hardware(), s.get_io_name(), business.as_ref()))
+        });
+        let text = match text {
+            Ok(t) => t,
+            Err(e) => return self.io_say(win, false, &format!("Could not export: {e}")),
+        };
+        let Some(path) = self.setup_file(win, true) else { return };
+        match std::fs::write(&path, text) {
+            Ok(()) => self.io_say(win, true, &format!("✓  Exported to {}", path.display())),
+            Err(e) => self.io_say(win, false, &format!("Could not export: {e}")),
+        }
+    }
+
+    /// Reads a file and shows what it would change; nothing is written yet.
+    fn import(&self, win: &SupervisorWindow) {
+        let Some(path) = self.setup_file(win, false) else { return };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => return self.io_say(win, false, &format!("Could not read the file: {e}")),
+        };
+        let current = load_values(self.config()).and_then(|v| Ok((v, self.ctx.config.business_details()?)));
+        let (values, business) = match current {
+            Ok(c) => c,
+            Err(e) => return self.io_say(win, false, &format!("Could not read the current settings: {e}")),
+        };
+        match plan_import(&text, &values, &business) {
+            Err(errors) => self.io_say(win, false, &format!("Nothing was changed.\n• {}", errors.join("\n• "))),
+            Ok(plan) if plan.changes.is_empty() => self.io_say(win, true, "This setup matches the current one — nothing to change."),
+            Ok(plan) => {
+                let mut summary = format!("These settings will change:\n\n• {}", plan.changes.join("\n• "));
+                if !plan.skipped.is_empty() {
+                    summary.push_str(&format!("\n\nIgnored (not used by this version): {}", plan.skipped.join(", ")));
+                }
+                if self.clean.borrow().as_ref().is_some_and(|c| *c != self.on_screen(win)) {
+                    summary.push_str("\n\nYour unsaved edits on this page will be replaced.");
+                }
+                *self.pending.borrow_mut() = Some(plan);
+                let s = win.global::<ReceiptState>();
+                s.set_io_message("".into());
+                s.set_io_summary(summary.into());
+                s.set_io_confirm(true);
+            }
+        }
+    }
+
+    /// All of the shown changes, in one transaction.
+    fn apply_import(&self, win: &SupervisorWindow) {
+        win.global::<ReceiptState>().set_io_confirm(false);
+        let Some(plan) = self.pending.borrow_mut().take() else { return };
+        let mut settings = plan.settings;
+        let result = match plan.business {
+            Some(b) => {
+                settings.push(("business_subtitle".into(), b.subtitle));
+                let info = BusinessInfo { name: b.name, address: b.address, phone: b.phone, email: b.email, tax_id: b.tax_id, receipt_footer: b.receipt_footer };
+                self.ctx.config.apply_setup(&info, &settings)
+            }
+            None => self.ctx.config.set_many(&settings),
+        };
+        match result {
+            Ok(()) => {
+                self.load(win);
+                self.io_say(win, true, "✓  Setup imported.");
+            }
+            Err(e) => self.io_say(win, false, &format!("Import failed, nothing was changed: {e}")),
+        }
+    }
+
     // ── logo ──
 
     fn show_logo(&self, win: &SupervisorWindow) {
@@ -457,7 +564,7 @@ impl Env {
 
 /// Connects the page to settings, printers and the print worker.
 pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>) -> ReceiptPage {
-    let env = Env { weak: win.as_weak(), ctx, printing, clean: Rc::default() };
+    let env = Env { weak: win.as_weak(), ctx, printing, clean: Rc::default(), pending: Rc::default() };
     let s = win.global::<ReceiptState>();
     macro_rules! on {
         ($setter:ident, |$e:ident, $w:ident| $body:expr) => {{
@@ -487,6 +594,9 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>) -> Re
     });
     on!(on_cal_typed, |e, w| e.cal_typed(&w));
     on!(on_cal_use, |e, w| e.use_results(&w));
+    on!(on_io_export, |e, w| e.export(&w));
+    on!(on_io_import, |e, w| e.import(&w));
+    on!(on_io_apply, |e, w| e.apply_import(&w));
     on!(on_logo_browse, |e, w| e.browse(&w));
     on!(on_logo_load, |e, w| {
         let path = w.global::<ReceiptState>().get_logo_path();

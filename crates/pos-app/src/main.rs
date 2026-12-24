@@ -1452,6 +1452,26 @@ mod ui_tests {
         s.invoke_cal_use();
         assert_eq!((s.get_columns().to_string(), s.get_feed().to_string(), s.get_set_feed()), ("42".to_string(), "5".to_string(), true));
         assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "still needs Save");
+
+        // setup file: export what is on screen, then import it back after a change
+        let file = std::env::temp_dir().join(format!("pos-app-setup-{}.json", std::process::id()));
+        s.set_io_path(file.to_string_lossy().as_ref().into());
+        s.set_io_business(true);
+        s.invoke_io_export();
+        assert!(!s.get_io_failed(), "{}", s.get_io_message());
+        s.invoke_io_import();
+        assert!(s.get_io_confirm() && s.get_io_summary().contains("Columns:  40  →  42"), "{}", s.get_io_summary());
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "nothing before Apply");
+        s.invoke_io_apply();
+        assert!(!s.get_io_confirm() && !s.get_io_failed(), "{}", s.get_io_message());
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("42"));
+        assert_eq!((s.get_columns().to_string(), s.get_status().to_string()), ("42".to_string(), String::new()));
+        s.invoke_io_import();
+        assert!(!s.get_io_confirm() && s.get_io_message().contains("nothing to change"), "{}", s.get_io_message());
+        std::fs::write(&file, "nonsense").unwrap();
+        s.invoke_io_import();
+        assert!(s.get_io_failed() && s.get_io_message().starts_with("Nothing was changed"), "{}", s.get_io_message());
+        std::fs::remove_file(file).ok();
         std::fs::remove_file(path).ok();
     }
 

@@ -3,6 +3,7 @@
 
 pub mod calibration;
 pub mod logo;
+pub mod setup_io;
 pub mod receipt_settings;
 pub mod auth;
 pub mod case_pricing;

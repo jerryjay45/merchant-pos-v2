@@ -1,0 +1,38 @@
+{
+  "format": "pos-receipt-setup",
+  "version": 1,
+  "setup_code": "B7E3-D5C5",
+  "settings": {
+    "receipt_printer_name": "TM-U220",
+    "receipt_printer_mode": "raw",
+    "receipt_paper_width_mm": "76",
+    "receipt_columns": "42",
+    "receipt_left_margin": "0",
+    "receipt_feed_lines": "7",
+    "receipt_form_feed": "0",
+    "receipt_printer_escpos": "1",
+    "receipt_font": "b",
+    "receipt_raster_font_pt": "",
+    "receipt_heading_size": "normal",
+    "receipt_total_size": "normal",
+    "receipt_printer_has_cutter": "0",
+    "cash_drawer_kick_on_cash_sale": "0",
+    "cash_drawer_kick_when": "before",
+    "receipt_copies": "1",
+    "receipt_show_address": "1",
+    "receipt_show_phone": "1",
+    "receipt_show_trn": "1",
+    "receipt_show_cashier": "1",
+    "receipt_header_extra": "",
+    "receipt_footer_extra": "Come again\nsoon",
+    "receipt_divider": "-"
+  },
+  "business": {
+    "name": "MY STORE",
+    "address": "1 MAIN ST",
+    "phone": "555",
+    "tax_id": "123",
+    "receipt_footer": "THANKS",
+    "subtitle": ""
+  }
+}
