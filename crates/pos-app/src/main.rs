@@ -19,6 +19,7 @@ use slint::ComponentHandle;
 mod groups;
 mod item_groups;
 mod printer_setup;
+mod pickup_page;
 mod printing;
 mod receipt_page;
 mod setup_pages;
@@ -1475,10 +1476,46 @@ mod ui_tests {
         std::fs::remove_file(path).ok();
     }
 
+    fn the_pickup_page_saves_checks_and_prints_a_test_ticket() {
+        use crate::PickupState;
+        use pos_core::ConfigRepository;
+        use slint::ComponentHandle;
+        let (win, ctx, printers) = printer_window();
+        ctx.config.set("receipt_printer_name", "EPSON").unwrap();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("pickup".into());
+        pump();
+        let s = win.global::<PickupState>();
+        assert_eq!((s.get_title().to_string(), s.get_feed().to_string(), s.get_enabled()), ("PICKUP".to_string(), "5".to_string(), false));
+
+        s.invoke_test();
+        assert_eq!(s.get_status().to_string(), "Choose a printer first.");
+        s.set_printer("epson".into());
+        s.invoke_save();
+        assert!(s.get_status().contains("same as the receipt printer"), "{}", s.get_status());
+        s.set_printer("KITCHEN".into());
+        s.set_columns("99".into());
+        s.invoke_save();
+        assert!(!s.get_status_ok() && s.get_status().contains("16 to 80"), "{}", s.get_status());
+        assert_eq!(ctx.config.get("pickup_printer_name").unwrap(), None, "nothing saved in part");
+
+        // the test saves what is on screen and prints even while the feature is off
+        s.set_columns("".into());
+        s.set_title("KITCHEN ORDER".into());
+        s.invoke_test();
+        assert!(s.get_status_ok(), "{}", s.get_status());
+        assert_eq!(ctx.config.get("pickup_title").unwrap().as_deref(), Some("KITCHEN ORDER"));
+        pump();
+        let jobs = printers.mock.jobs();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].1.windows(13).any(|w| w == b"KITCHEN ORDER"));
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),
             ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),

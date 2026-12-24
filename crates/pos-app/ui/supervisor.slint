@@ -10,6 +10,7 @@ import { StockSettingsPage } from "stock_settings_page.slint";
 import { UsersPage, UserDialog, UsersState } from "users_page.slint";
 import { PrinterSetupPage } from "printer_setup_page.slint";
 import { ReceiptPage } from "receipt_page.slint";
+import { PickupPage } from "pickup_page.slint";
 import { BusinessPage, TaxPage, CheckoutPage, DrawerPage, PermissionsPage } from "setup_pages.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
@@ -814,6 +815,10 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            if root.current-page == "pickup" && root.page-built : PickupPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.current-page == "users" && root.page-built : UsersPage {
                 width: parent.width;
                 height: parent.height;
@@ -838,7 +843,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;
