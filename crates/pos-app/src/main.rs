@@ -1421,6 +1421,37 @@ mod ui_tests {
 
         s.invoke_logo_remove();
         assert!(!s.get_has_logo());
+
+        // calibration: the sheets print once each, and only answered questions change anything
+        ctx.config.set("receipt_copies", "3").unwrap();
+        let before = printers.mock.jobs().len();
+        s.invoke_cal_start();
+        assert!(s.get_cal_open());
+        assert_eq!(s.get_cal_columns().to_string(), "40");
+        for sheet in 0..3 {
+            s.invoke_cal_print(sheet);
+        }
+        pump();
+        let jobs = printers.mock.jobs();
+        assert_eq!(jobs.len(), before + 3, "one copy of each, no drawer");
+        assert!(jobs[before].1.windows(10).any(|w| w == b"WIDTH TEST"));
+        s.invoke_cal_use();
+        assert!(!s.get_cal_open());
+        assert_eq!(s.get_columns().to_string(), "40");
+        assert!(!s.get_status().contains("Calibration"), "nothing was answered: {}", s.get_status());
+
+        s.invoke_cal_start();
+        s.set_cal_last_line("99".into());
+        s.invoke_cal_use();
+        assert!(s.get_cal_open() && s.get_cal_failed(), "{}", s.get_cal_message());
+        s.set_cal_columns("42".into());
+        s.set_cal_columns_typed(true);
+        s.set_cal_last_line("12".into());
+        s.invoke_cal_typed();
+        assert_eq!(s.get_cal_feed_hint().to_string(), "→ feed 5 blank lines");
+        s.invoke_cal_use();
+        assert_eq!((s.get_columns().to_string(), s.get_feed().to_string(), s.get_set_feed()), ("42".to_string(), "5".to_string(), true));
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "still needs Save");
         std::fs::remove_file(path).ok();
     }
 

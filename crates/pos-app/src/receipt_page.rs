@@ -1,10 +1,11 @@
 //! Printing > Receipt (advanced): the layout settings with a live preview, and the shop logo.
 //! The preview uses what is on screen, saved or not, and is built by the same code that prints.
-//! Calibration and setup export/import are not here yet.
+//! Also the calibration wizard. Setup export/import is not here yet.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::{
+    calibration,
     logo::{LogoKind, KEY_KIND, KEY_ON, KEY_SIZE},
     print_layout::{columns_from_settings, finalize_lines, fold_target_from_values, layout_from_values, setup_code, FinishOverrides, FoldTarget, Values, DIVIDER_CHOICES, HEADING_SIZES, TOTAL_SIZES},
     print_settings::{load_values, PrintSettings},
@@ -17,7 +18,7 @@ use pos_core::{
 };
 use pos_print::{
     logo::{import_logo, remove_logo, Logo},
-    manager::{finish, receipt_job},
+    manager::{finish, finish_unadjusted, receipt_job},
 };
 use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 
@@ -173,6 +174,7 @@ impl Env {
         s.set_divider_options(strings(dividers.iter().map(String::as_str)));
         s.set_can_browse(cfg!(windows));
         s.set_width_note("".into());
+        s.set_cal_open(false);
         s.set_logo_path("".into());
         s.set_logo_error("".into());
         self.show(win, &values);
@@ -318,6 +320,84 @@ impl Env {
         }
     }
 
+    // ── calibration ──
+
+    /// Opens the wizard. The sheets use the saved settings, so unsaved changes are saved first.
+    fn calibrate(&self, win: &SupervisorWindow) {
+        let dirty = self.clean.borrow().as_ref().is_some_and(|c| *c != self.on_screen(win));
+        if dirty && !self.save(win) {
+            return;
+        }
+        let Ok(values) = self.collected(win) else { return };
+        let s = win.global::<ReceiptState>();
+        s.set_cal_columns(layout_from_values(&values).columns.clamp(16, 80).to_string().into());
+        s.set_cal_columns_typed(false);
+        s.set_cal_last_line("".into());
+        s.set_cal_feed_hint("".into());
+        s.set_cal_message("".into());
+        s.set_cal_has_cutter(s.get_cutter());
+        s.set_cal_open(true);
+    }
+
+    fn print_sheet(&self, win: &SupervisorWindow, sheet: i32) {
+        let lines = match sheet {
+            0 => calibration::ruler_lines(),
+            1 => calibration::feed_test_lines(),
+            _ => calibration::style_test_lines(),
+        };
+        let s = win.global::<ReceiptState>();
+        match PrintSettings::load(self.config()) {
+            Ok(settings) => {
+                // one copy, no drawer, and nothing added that would distort the measurement
+                let prepared = finish_unadjusted(&lines, &settings, None, None);
+                self.printing.submit(receipt_job(&prepared, &settings, None, Some(1)));
+                s.set_cal_failed(false);
+                s.set_cal_message("✓  Sent to the receipt printer.".into());
+            }
+            Err(e) => {
+                s.set_cal_failed(true);
+                s.set_cal_message(format!("Could not print: {e}").into());
+            }
+        }
+    }
+
+    fn cal_typed(&self, win: &SupervisorWindow) {
+        let s = win.global::<ReceiptState>();
+        let hint = match calibration::results(None, &s.get_cal_last_line()) {
+            Ok((_, Some(1))) => "→ feed 1 blank line".to_string(),
+            Ok((_, Some(n))) => format!("→ feed {n} blank lines"),
+            _ => String::new(),
+        };
+        s.set_cal_feed_hint(hint.into());
+        s.set_cal_message("".into());
+    }
+
+    /// Only the answers actually given change anything; they still need Save.
+    fn use_results(&self, win: &SupervisorWindow) {
+        let s = win.global::<ReceiptState>();
+        let typed = s.get_cal_columns_typed().then(|| s.get_cal_columns());
+        match calibration::results(typed.as_deref(), &s.get_cal_last_line()) {
+            Ok((columns, feed)) => {
+                if let Some(c) = columns {
+                    s.set_columns(c.to_string().into());
+                }
+                if let Some(f) = feed {
+                    s.set_set_feed(true);
+                    s.set_feed(f.to_string().into());
+                }
+                s.set_cal_open(false);
+                if columns.is_some() || feed.is_some() {
+                    self.refresh(win);
+                    status(win, true, "Calibration results applied — check the preview, then Save.");
+                }
+            }
+            Err(e) => {
+                s.set_cal_failed(true);
+                s.set_cal_message(e.into());
+            }
+        }
+    }
+
     // ── logo ──
 
     fn show_logo(&self, win: &SupervisorWindow) {
@@ -398,6 +478,15 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>) -> Re
         e.save(&w);
     });
     on!(on_test, |e, w| e.test(&w));
+    on!(on_cal_start, |e, w| e.calibrate(&w));
+    let cal = env.clone();
+    s.on_cal_print(move |sheet| {
+        if let Some(w) = cal.weak.upgrade() {
+            cal.print_sheet(&w, sheet);
+        }
+    });
+    on!(on_cal_typed, |e, w| e.cal_typed(&w));
+    on!(on_cal_use, |e, w| e.use_results(&w));
     on!(on_logo_browse, |e, w| e.browse(&w));
     on!(on_logo_load, |e, w| {
         let path = w.global::<ReceiptState>().get_logo_path();

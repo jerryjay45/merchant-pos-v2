@@ -72,6 +72,21 @@ export global ReceiptState {
     callback logo-load();
     callback logo-remove();
     callback logo-changed();
+
+    // the calibration wizard
+    in-out property <bool> cal-open;
+    in-out property <string> cal-columns;
+    in-out property <bool> cal-columns-typed;
+    in-out property <string> cal-last-line;
+    in property <string> cal-feed-hint;
+    in property <string> cal-message;
+    in property <bool> cal-failed;
+    in property <bool> cal-has-cutter;
+    callback cal-start();
+    /// 0 width, 1 feed, 2 styles
+    callback cal-print(int);
+    callback cal-typed();
+    callback cal-use();
 }
 
 component Hint inherits Text {
@@ -141,6 +156,7 @@ export component ReceiptPage inherits Rectangle {
                     Label { text: "Columns (blank = automatic)"; }
                     Field { text <=> ReceiptState.columns; placeholder: "Auto"; edited(t) => { ReceiptState.edited(); } }
                     Hint { text: ReceiptState.columns-hint; }
+                    OutlineButton { text: "Calibrate printer…"; clicked => { ReceiptState.cal-start(); } }
                     Label { text: "Left margin (columns)"; }
                     Field { text <=> ReceiptState.margin; placeholder: "0"; edited(t) => { ReceiptState.edited(); } }
                     CheckRow { text: "Set the paper fed after each receipt"; checked <=> ReceiptState.set-feed; toggled => { ReceiptState.edited(); } }
@@ -278,6 +294,53 @@ export component ReceiptPage inherits Rectangle {
                 alignment: start;
                 AmberButton { width: 120px; text: "Save"; clicked => { ReceiptState.save(); } }
                 OutlineButton { width: 180px; text: ReceiptState.kind-index >= 3 ? "Print test report" : "Print test receipt"; clicked => { ReceiptState.test(); } }
+            }
+        }
+    }
+
+    // Over the page: two test sheets and two simple questions.
+    if ReceiptState.cal-open : Rectangle {
+        background: #00000066;
+        TouchArea { }   // nothing behind can be clicked
+        Rectangle {
+            width: min(620px, parent.width - 24px);
+            height: min(640px, parent.height - 24px);
+            background: white;
+            border-radius: 10px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "Calibrate printer"; color: Theme.text; font-size: 17px; font-weight: 700; }
+                ScrollView {
+                    VerticalLayout {
+                        padding-right: 12px;
+                        spacing: 8px;
+                        alignment: start;
+                        Hint { text: "Windows can't tell the program how wide the paper is or how far to feed it, so we measure it. Each test prints a short sheet with your saved printer settings, without the saved margin and feed. Calibrate again after changing the font."; }
+                        Label { text: "1.  Paper width"; }
+                        Hint { text: "Print the width test. Look at the FIRST ruler line (the printer may wrap the rest onto another line) and enter the last number you can read."; }
+                        OutlineButton { text: "Print width test"; clicked => { ReceiptState.cal-print(0); } }
+                        Label { text: "Last column number visible:"; }
+                        Field { text <=> ReceiptState.cal-columns; edited(t) => { ReceiptState.cal-columns-typed = true; ReceiptState.cal-typed(); } }
+                        Label { text: "2.  Paper feed after printing"; }
+                        Hint { text: "Print the feed test. When it stops, tear the paper off at the tear bar and enter the last FULL numbered line on the piece you tore off (1 to 16). If you can read every line, enter 16."; }
+                        if ReceiptState.cal-has-cutter : Hint { text: "Your printer has an automatic cutter, which feeds and cuts by itself, so this step is usually unnecessary."; }
+                        OutlineButton { text: "Print feed test"; clicked => { ReceiptState.cal-print(1); } }
+                        Label { text: "Last full line on the torn piece:"; }
+                        Field { text <=> ReceiptState.cal-last-line; placeholder: "Not entered"; edited(t) => { ReceiptState.cal-typed(); } }
+                        if ReceiptState.cal-feed-hint != "" : Text { text: ReceiptState.cal-feed-hint; color: Theme.green; font-size: 12px; font-weight: 700; }
+                        Label { text: "3.  Look at the text styles (optional)"; }
+                        Hint { text: "Prints bold text and a few special characters, so you can see what your printer can do."; }
+                        OutlineButton { text: "Print style test"; clicked => { ReceiptState.cal-print(2); } }
+                    }
+                }
+                if ReceiptState.cal-message != "" : Text { text: ReceiptState.cal-message; color: ReceiptState.cal-failed ? #C0392B : Theme.green; font-size: 12px; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    OutlineButton { width: 100px; text: "Cancel"; clicked => { ReceiptState.cal-open = false; } }
+                    AmberButton { width: 160px; text: "Use these results"; clicked => { ReceiptState.cal-use(); } }
+                }
             }
         }
     }
