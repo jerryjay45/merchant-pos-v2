@@ -439,6 +439,44 @@ mod ui_tests {
         assert_eq!(ctx.products.pack_info(single).unwrap().role, PackRole::None);
     }
 
+    fn a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight() {
+        use pos_core::quantity::SoldBy;
+        let (win, ctx) = window();
+        let mut p = pw("CB", "CHICKEN BACK", 200, 300);
+        p.sold_by = SoldBy::Lb;
+        let single = ctx.products.add(&p, 0.10).unwrap();
+
+        // a regular item: add its case of 18.5 lb
+        win.invoke_edit_product(single as i32);
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (1, false));
+        win.set_form_pk_on(true);
+        win.set_form_pk_units("18.5".into());
+        win.set_form_pk_name("CHICKEN BACK BOX".into());
+        win.set_form_pk_barcode("BOX1".into());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+
+        // the case is measured like its single, and the box is locked
+        let case = id_of(&ctx, "BOX1");
+        win.invoke_edit_product(case as i32);
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (1, true));
+        assert_eq!(win.get_form_case_units().to_string(), "18.5");
+        win.invoke_form_cancel();
+
+        // a new product starts as Each again, and half a piece is refused
+        win.invoke_add_product();
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (0, false));
+        win.set_form_barcode("E1".into());
+        win.set_form_name("EGGS".into());
+        win.set_form_cost("1.00".into());
+        win.set_form_pk_on(true);
+        win.set_form_pk_units("2.5".into());
+        win.set_form_pk_name("EGG BOX".into());
+        win.set_form_pk_barcode("E2".into());
+        win.invoke_form_save();
+        assert!(win.get_form_error().contains("whole number"), "{}", win.get_form_error());
+    }
+
     fn a_regular_item_can_add_its_case() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -529,6 +567,7 @@ mod ui_tests {
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -549,7 +588,7 @@ mod ui_tests {
         d.variant_group_id = Some(dove.id);
         ctx.products.add(&d, 0.10).unwrap();
         let mut case = w("DC", "DOVE 6 PACK", 0, 0);
-        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(dove.id)), 6, PriceMode::Markup));
+        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(dove.id)), 6.0, PriceMode::Markup));
         ctx.products.add(&case, 0.10).unwrap();
 
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
@@ -658,6 +697,7 @@ mod ui_tests {
 
     fn pw(barcode: &str, name: &str, cost: i64, price: i64) -> pos_core::ProductWrite {
         pos_core::ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -1280,6 +1320,7 @@ mod ui_tests {
         let scenarios: &[(&str, fn())] = &[
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
+            ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
             ("setup_business_saves_exactly_what_is_typed_and_can_clear_a_field", setup_business_saves_exactly_what_is_typed_and_can_clear_a_field),
             ("setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python", setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python),

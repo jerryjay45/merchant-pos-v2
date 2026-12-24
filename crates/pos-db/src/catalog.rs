@@ -300,6 +300,7 @@ mod tests {
 
     fn write(barcode: &str, name: &str, cost: i64, price: i64, group: Option<i64>) -> ProductWrite {
         ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -397,7 +398,7 @@ mod tests {
         let single = db.add(&write("S", "COLA", 100, 125, Some(g)), 0.10).unwrap();
         let case = |barcode: &str, name: &str, mode| {
             let mut w = write(barcode, name, 0, 0, None);
-            w.case = Some(CaseSetting::new(Some(CaseLink::Product(single)), 12, mode));
+            w.case = Some(CaseSetting::new(Some(CaseLink::Product(single)), 12.0, mode));
             db.add(&w, 0.10).unwrap();
         };
         case("PK", "PACK CASE", PriceMode::PackDiscount { percent: 10.0 });
@@ -445,7 +446,7 @@ mod tests {
         let single = db.add(&write("S", "COLA", 100, 180, None), 0.10).unwrap();
         let add_case = |barcode: &str, name: &str, link: Option<CaseLink>, mode, cost: i64, price: i64| {
             let mut w = write(barcode, name, cost, price, None);
-            w.case = Some(CaseSetting::new(link, 12, mode));
+            w.case = Some(CaseSetting::new(link, 12.0, mode));
             db.add(&w, 0.10).unwrap();
         };
         add_case("M", "MARKUP CASE", Some(CaseLink::Product(single)), PriceMode::Markup, 0, 0);

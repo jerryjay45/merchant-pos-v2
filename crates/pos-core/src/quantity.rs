@@ -4,6 +4,53 @@
 
 pub const QTY_DECIMALS: i32 = 3;
 
+/// How a product is sold. Weighed products are priced, costed and stocked per lb or kg.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SoldBy {
+    #[default]
+    Each,
+    Lb,
+    Kg,
+}
+
+impl SoldBy {
+    /// From the `sold_by` column (NULL = each).
+    pub fn from_column(value: Option<&str>) -> Self {
+        match value {
+            Some("lb") => Self::Lb,
+            Some("kg") => Self::Kg,
+            _ => Self::Each,
+        }
+    }
+
+    /// "lb" or "kg"; `None` for goods sold by the piece. This is also what the column stores.
+    pub fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::Each => None,
+            Self::Lb => Some("lb"),
+            Self::Kg => Some("kg"),
+        }
+    }
+
+    /// The position in the "Sold by" box: Each, lb, kg.
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+
+    pub fn from_index(i: i32) -> Self {
+        match i {
+            1 => Self::Lb,
+            2 => Self::Kg,
+            _ => Self::Each,
+        }
+    }
+}
+
+/// Is this a size a case can have: above 0, at most `max`, to three decimals?
+pub fn case_size_ok(units: f64, max: u32) -> bool {
+    units.is_finite() && clean_qty(units) > 0.0 && units <= f64::from(max)
+}
+
 /// Rounds to three decimals (the file's precision). Anything that is not a finite number is 0.
 pub fn clean_qty(q: f64) -> f64 {
     if !q.is_finite() {

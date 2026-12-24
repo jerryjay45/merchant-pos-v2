@@ -457,6 +457,8 @@ export component SupervisorWindow inherits Window {
     in-out property <string> form-barcode;
     in-out property <string> form-name;
     in-out property <string> form-cost;
+    in-out property <int> form-sold-by-index;
+    in property <bool> form-sold-by-locked;
     in property <[string]> form-group-names;
     in-out property <int> form-group-index;
     in-out property <bool> form-gct: true;
@@ -899,6 +901,8 @@ export component SupervisorWindow inherits Window {
         barcode <=> root.form-barcode;
         name <=> root.form-name;
         cost <=> root.form-cost;
+        sold-by-index <=> root.form-sold-by-index;
+        sold-by-locked: root.form-sold-by-locked;
         group-names: root.form-group-names;
         group-index <=> root.form-group-index;
         gct <=> root.form-gct;

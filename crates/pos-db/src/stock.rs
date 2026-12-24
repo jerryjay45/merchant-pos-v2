@@ -252,6 +252,7 @@ mod tests {
 
     fn write(barcode: &str, name: &str) -> ProductWrite {
         ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(), name: name.into(), cost_cents: 100, price_cents: 150, group_id: None,
             alias_group_id: None, variant_group_id: None, gct: true, discounts: Default::default(), case: None,
         }

@@ -55,7 +55,7 @@ pub fn format_cost(dollars: f64, symbol: &str) -> String {
 }
 
 /// `Each single: cost $1.00 · price $1.50 ($30.00 ÷ 24 + 20%)`: the preview under "Single's price".
-pub fn single_preview(case_cost: f64, case_price: f64, units: u32, mode: SingleMode, typed_price: f64, symbol: &str) -> String {
+pub fn single_preview(case_cost: f64, case_price: f64, units: f64, mode: SingleMode, typed_price: f64, symbol: &str) -> String {
     if case_cost <= 0.0 {
         return "Enter the case's cost above to see the single's cost and price.".to_string();
     }
@@ -72,14 +72,14 @@ pub fn single_preview(case_cost: f64, case_price: f64, units: u32, mode: SingleM
 
 /// `The case: cost $24.00 · price $28.50 · saves $1.50 against 24 singles`: the preview under
 /// "Case price" when this product is the single.
-pub fn case_preview(unit_cost: f64, unit_price: f64, units: u32, mode: PriceMode, typed_price: f64, case_profit_pct: f64, symbol: &str) -> String {
+pub fn case_preview(unit_cost: f64, unit_price: f64, units: f64, mode: PriceMode, typed_price: f64, case_profit_pct: f64, symbol: &str) -> String {
     if unit_cost <= 0.0 && !matches!(mode, PriceMode::PackDiscount { .. } | PriceMode::Manual) {
         return "Enter this item's cost above to see the case's cost and price.".to_string();
     }
     let (cost, price) = price_case_f(0.0, typed_price, unit_cost, unit_price, units, mode, case_profit_pct);
     let mut s = format!("The case: cost {} · price {}", format_cost(cost, symbol), format_money(to_cents(price), symbol));
     if unit_price > 0.0 {
-        let saves = round_money(unit_price * f64::from(units) - price);
+        let saves = round_money(unit_price * units - price);
         if saves > 0.0 {
             s.push_str(&format!(" · saves {} against {units} singles", format_money(to_cents(saves), symbol)));
         } else if saves < 0.0 {
@@ -164,31 +164,31 @@ mod tests {
     fn the_single_preview_matches_the_python_wording_and_numbers() {
         let follow = |p| SingleMode::Follow { premium_pct: p };
         // case $24.00 / $30.00, 24 units, follow +20 % -> single $1.00 / $1.50
-        assert_eq!(single_preview(24.0, 30.0, 24, follow(20.0), 0.0, "$"), "Each single: cost $1.00 · price $1.50 ($30.00 ÷ 24 + 20%)");
+        assert_eq!(single_preview(24.0, 30.0, 24.0, follow(20.0), 0.0, "$"), "Each single: cost $1.00 · price $1.50 ($30.00 ÷ 24 + 20%)");
         // case $25.00 / $30.00, +0 % -> $1.0417 / $1.25
-        assert_eq!(single_preview(25.0, 30.0, 24, follow(0.0), 0.0, "$"), "Each single: cost $1.0417 · price $1.25 ($30.00 ÷ 24)");
+        assert_eq!(single_preview(25.0, 30.0, 24.0, follow(0.0), 0.0, "$"), "Each single: cost $1.0417 · price $1.25 ($30.00 ÷ 24)");
         // typed price
-        assert_eq!(single_preview(24.0, 30.0, 24, SingleMode::Manual, 1.75, "$"), "Each single: cost $1.00 · price $1.75 (your own price)");
-        assert!(single_preview(0.0, 30.0, 24, follow(0.0), 0.0, "$").starts_with("Enter the case's cost"));
+        assert_eq!(single_preview(24.0, 30.0, 24.0, SingleMode::Manual, 1.75, "$"), "Each single: cost $1.00 · price $1.75 (your own price)");
+        assert!(single_preview(0.0, 30.0, 24.0, follow(0.0), 0.0, "$").starts_with("Enter the case's cost"));
     }
 
     #[test]
     fn the_case_preview_shows_cost_price_and_what_the_buyer_saves() {
         // single $1.00 / $1.80, 24 units
-        assert_eq!(case_preview(1.0, 1.8, 24, PriceMode::Markup, 0.0, 0.10, "$"), "The case: cost $24.00 · price $26.40 · saves $16.80 against 24 singles");
+        assert_eq!(case_preview(1.0, 1.8, 24.0, PriceMode::Markup, 0.0, 0.10, "$"), "The case: cost $24.00 · price $26.40 · saves $16.80 against 24 singles");
         assert_eq!(
-            case_preview(1.0, 1.8, 24, PriceMode::PackDiscount { percent: 5.0 }, 0.0, 0.10, "$"),
+            case_preview(1.0, 1.8, 24.0, PriceMode::PackDiscount { percent: 5.0 }, 0.0, 0.10, "$"),
             "The case: cost $24.00 · price $41.04 · saves $2.16 against 24 singles"
         );
         assert_eq!(
-            case_preview(1.0, 1.8, 24, PriceMode::Manual, 39.99, 0.10, "$"),
+            case_preview(1.0, 1.8, 24.0, PriceMode::Manual, 39.99, 0.10, "$"),
             "The case: cost $24.00 · price $39.99 · saves $3.21 against 24 singles"
         );
         // dearer than the singles
-        assert!(case_preview(1.0, 1.0, 24, PriceMode::Manual, 30.0, 0.10, "$").contains("more than 24 singles"));
+        assert!(case_preview(1.0, 1.0, 24.0, PriceMode::Manual, 30.0, 0.10, "$").contains("more than 24 singles"));
         // below cost warns
-        assert!(case_preview(1.0, 1.8, 24, PriceMode::Manual, 20.0, 0.10, "$").contains("below its cost"));
-        assert!(case_preview(0.0, 0.0, 24, PriceMode::Markup, 0.0, 0.10, "$").starts_with("Enter this item's cost"));
+        assert!(case_preview(1.0, 1.8, 24.0, PriceMode::Manual, 20.0, 0.10, "$").contains("below its cost"));
+        assert!(case_preview(0.0, 0.0, 24.0, PriceMode::Markup, 0.0, 0.10, "$").starts_with("Enter this item's cost"));
     }
 
     #[test]
@@ -198,7 +198,7 @@ mod tests {
             group: "COLA".into(),
             group_kind: GroupKind::Variant,
             case_name: "COLA 330ML CASE".into(),
-            units: 24,
+            units: 24.0,
             old_cost_cents: 2400,
             old_price_cents: 3000,
             new_cost_cents: 3000,

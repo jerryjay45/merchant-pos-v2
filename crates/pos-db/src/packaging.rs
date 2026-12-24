@@ -12,7 +12,7 @@ use pos_core::{
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::{
-    products::{add_tx, cases_where, dollars, get_detail, group_row, group_table, group_unit, reprice_case, target_group, update_tx, write_error, ProductsDb},
+    products::{add_tx, check_case_size, units_from_column, units_value, cases_where, dollars, get_detail, group_row, group_table, group_unit, reprice_case, target_group, update_tx, write_error, ProductsDb},
     storage,
 };
 
@@ -33,13 +33,14 @@ struct Raw {
     alias_group_id: Option<i64>,
     variant_group_id: Option<i64>,
     case_master: Option<String>,
-    case_qty: i64,
+    case_qty: f64,
+    sold_by: Option<String>,
 }
 
 fn raw(conn: &Connection, id: i64) -> Result<Option<Raw>, StorageError> {
     conn.query_row(
         "SELECT id, name, cost, selling_price, stock, group_id, gct_applicable, is_case, alias_group_id, variant_group_id,
-                case_master, COALESCE(case_qty, 1)
+                case_master, case_qty, sold_by
          FROM products WHERE id = ?1",
         [id],
         |r| {
@@ -55,7 +56,8 @@ fn raw(conn: &Connection, id: i64) -> Result<Option<Raw>, StorageError> {
                 alias_group_id: r.get(8)?,
                 variant_group_id: r.get(9)?,
                 case_master: r.get(10)?,
-                case_qty: r.get(11)?,
+                case_qty: units_from_column(r.get(11)?),
+                sold_by: r.get(12)?,
             })
         },
     )
@@ -135,14 +137,14 @@ fn effective_unit(conn: &Connection, id: i64) -> Result<(f64, f64), StorageError
 pub(crate) fn cascade_case_to_single(conn: &Connection, case_id: i64) -> Result<Option<String>, StorageError> {
     let case = conn
         .query_row(
-            "SELECT cost, selling_price, COALESCE(case_qty, 1), case_master, case_product_id, single_price_mode, single_premium_pct
+            "SELECT cost, selling_price, case_qty, case_master, case_product_id, single_price_mode, single_premium_pct
              FROM products WHERE id = ?1 AND is_case = 1",
             [case_id],
             |r| {
                 Ok((
                     r.get::<_, f64>(0)?,
                     r.get::<_, f64>(1)?,
-                    r.get::<_, i64>(2)?,
+                    units_from_column(r.get(2)?),
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<i64>>(4)?,
                     r.get::<_, Option<String>>(5)?,
@@ -158,7 +160,7 @@ pub(crate) fn cascade_case_to_single(conn: &Connection, case_id: i64) -> Result<
     }
     let Some(single) = raw(conn, single_id)? else { return Ok(None) };
     let mode = crate::products::single_mode_from_columns(mode, premium);
-    let (new_cost, new_price) = price_single_f(cost, price, units.max(1) as u32, mode, single.price);
+    let (new_cost, new_price) = price_single_f(cost, price, units, mode, single.price);
     conn.execute(
         "UPDATE products SET cost = ?1, selling_price = ?2, updated_at = datetime('now', 'localtime') WHERE id = ?3",
         params![new_cost, new_price, single_id],
@@ -203,7 +205,7 @@ fn insert_case(tx: &Transaction, c: &NewCase, now: &Raw, cost: f64, price: f64, 
         "INSERT INTO products (barcode, name, cost, selling_price, group_id, gct_applicable, is_case, case_qty,
                                case_product_id, case_variant_group_id, case_price_mode, pack_discount_pct)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?11)",
-        params![barcode, pos_core::packaging::clean_code(&c.name), cost, price, now.group_id, now.gct, c.units, product, group, mode, pct],
+        params![barcode, pos_core::packaging::clean_code(&c.name), cost, price, now.group_id, now.gct, units_value(c.units), product, group, mode, pct],
     )
     .map_err(|e| write_error(e, &barcode))?;
     Ok(tx.last_insert_rowid())
@@ -281,11 +283,11 @@ pub(crate) fn save(db: &ProductsDb, id: Option<i64>, p: &ProductWrite, packaging
             if s.mode == SingleMode::Manual {
                 price = typed;
             }
-            let moved = before.as_ref().map_or(0.0, |b| clean_qty(b.stock * f64::from(s.units)));
+            let moved = before.as_ref().map_or(0.0, |b| clean_qty(b.stock * s.units));
             let barcode = pos_core::packaging::clean_code(&s.barcode);
             tx.execute(
-                "INSERT INTO products (barcode, name, cost, selling_price, group_id, gct_applicable, stock) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![barcode, pos_core::packaging::clean_code(&s.name), cost, price, now.group_id, now.gct, moved],
+                "INSERT INTO products (barcode, name, cost, selling_price, group_id, gct_applicable, stock, sold_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![barcode, pos_core::packaging::clean_code(&s.name), cost, price, now.group_id, now.gct, moved, now.sold_by],
             )
             .map_err(|e| write_error(e, &barcode))?;
             let single_id = tx.last_insert_rowid();
@@ -360,6 +362,9 @@ pub(crate) fn save(db: &ProductsDb, id: Option<i64>, p: &ProductWrite, packaging
             out.id = pid;
             out.update = upd;
         }
+    }
+    for cid in [Some(out.id), out.created_id].into_iter().flatten() {
+        check_case_size(&tx, cid)?;
     }
     tx.commit().map_err(storage)?;
     Ok(out)
@@ -442,7 +447,7 @@ pub(crate) fn preview_join_group(conn: &Connection, single_id: i64, group: (Grou
     let before = raw(conn, single_id)?;
     let c = check_join(conn, before.as_ref(), group, j)?;
     let typed = dollars(j.price_cents);
-    let (cost, mut price) = price_case_f(c.case.cost, typed, c.group_cost, c.group_price, c.case.case_qty.max(1) as u32, j.mode, pct);
+    let (cost, mut price) = price_case_f(c.case.cost, typed, c.group_cost, c.group_price, c.case.case_qty, j.mode, pct);
     if j.mode == PriceMode::Manual {
         price = pos_core::round_money(typed);
     }
@@ -453,7 +458,7 @@ pub(crate) fn preview_join_group(conn: &Connection, single_id: i64, group: (Grou
         group: c.group_name,
         group_kind: c.kind,
         case_name: c.case.name,
-        units: c.case.case_qty.max(1) as u32,
+        units: c.case.case_qty,
         old_cost_cents: to_cents(c.case.cost),
         old_price_cents: to_cents(c.case.price),
         new_cost_cents: to_cents(cost),

@@ -15,6 +15,8 @@
 //! are repriced; `Manual` cases only get their cost.
 
 /// Highest units-per-case the form accepts (like the Python spin box).
+use crate::quantity::case_size_ok;
+
 pub const MAX_UNITS: u32 = 9999;
 pub const MIN_PACK_DISCOUNT: f64 = 0.1;
 pub const MAX_PACK_DISCOUNT: f64 = 99.9;
@@ -80,7 +82,7 @@ impl SingleMode {
 pub struct CaseSetting {
     /// `None`: not linked to anything, the cost is typed and the price comes from the markup group.
     pub link: Option<CaseLink>,
-    pub units: u32,
+    pub units: f64,
     /// How the case is priced when the single is the master.
     pub mode: PriceMode,
     pub master: Master,
@@ -93,13 +95,13 @@ pub struct CaseSetting {
 impl CaseSetting {
     /// A case priced from its single (or variant group): what every case was before the single
     /// could follow the case.
-    pub fn new(link: Option<CaseLink>, units: u32, mode: PriceMode) -> Self {
+    pub fn new(link: Option<CaseLink>, units: f64, mode: PriceMode) -> Self {
         Self { link, units, mode, master: Master::Single, single_mode: SingleMode::default(), follow_group_discount: false }
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if self.master == Master::Case {
-            if !(1..=MAX_UNITS).contains(&self.units) {
+            if !case_size_ok(self.units, MAX_UNITS) {
                 return Err(format!("Units per case must be between 1 and {MAX_UNITS}."));
             }
             if !matches!(self.link, Some(CaseLink::Product(_))) {
@@ -107,7 +109,7 @@ impl CaseSetting {
             }
             return self.single_mode.validate();
         }
-        if !(1..=MAX_UNITS).contains(&self.units) {
+        if !case_size_ok(self.units, MAX_UNITS) {
             return Err(format!("Units per case must be between 1 and {MAX_UNITS}."));
         }
         if let PriceMode::PackDiscount { percent } = self.mode {
@@ -127,6 +129,11 @@ impl CaseSetting {
 pub struct Unit {
     pub cost_cents: i64,
     pub price_cents: i64,
+}
+
+/// A missing or nonsense case size counts as one; 0.5 (a half-pound pack) stays 0.5.
+fn one_if_unset(units: f64) -> f64 {
+    if units.is_finite() && units > 0.0 { units } else { 1.0 }
 }
 
 /// Rounds half up on the decimal value, like Python's `Decimal(repr(x)).quantize(.., ROUND_HALF_UP)`.
@@ -177,14 +184,14 @@ fn cents(dollars: f64) -> i64 {
 
 /// `price_case` in dollars, as the database stores them (`REAL`), with the single's cost kept to
 /// four decimals. Same numbers as Python's `case_pricing.price_case`.
-pub fn price_case_f(typed_cost: f64, typed_price: f64, unit_cost: f64, unit_price: f64, units: u32, mode: PriceMode, profit_pct: f64) -> (f64, f64) {
-    let units = units.max(1);
-    let cost = if unit_cost > 0.0 { round_cost(unit_cost * f64::from(units)) } else { typed_cost };
+pub fn price_case_f(typed_cost: f64, typed_price: f64, unit_cost: f64, unit_price: f64, units: f64, mode: PriceMode, profit_pct: f64) -> (f64, f64) {
+    let units = one_if_unset(units);
+    let cost = if unit_cost > 0.0 { round_cost(unit_cost * units) } else { typed_cost };
     let price = match mode {
         PriceMode::Manual => typed_price,
         PriceMode::PackDiscount { percent } => {
             if unit_price > 0.0 && percent != 0.0 {
-                round_money(unit_price * f64::from(units) * (1.0 - percent / 100.0))
+                round_money(unit_price * units * (1.0 - percent / 100.0))
             } else {
                 typed_price
             }
@@ -201,8 +208,8 @@ pub fn follows_unit_f(unit_cost: f64, unit_price: f64, mode: PriceMode) -> bool 
 
 /// The cost and price of one single cut from a case (the case is the master), in dollars. The cost
 /// always follows the case; the price follows it too unless the single's price is typed.
-pub fn price_single_f(case_cost: f64, case_price: f64, units: u32, mode: SingleMode, typed_price: f64) -> (f64, f64) {
-    let units = f64::from(units.max(1));
+pub fn price_single_f(case_cost: f64, case_price: f64, units: f64, mode: SingleMode, typed_price: f64) -> (f64, f64) {
+    let units = one_if_unset(units);
     let cost = if case_cost > 0.0 { round_cost(case_cost / units) } else { 0.0 };
     match mode {
         SingleMode::Manual => (cost, typed_price),
@@ -219,7 +226,7 @@ pub fn price_single_f(case_cost: f64, case_price: f64, units: u32, mode: SingleM
 /// The cost and price a case gets. `typed_*` are what the form (or the stored case) holds now and
 /// are kept wherever the single gives nothing to derive from. `profit_pct` is the shop's case
 /// profit as a fraction (0.10 = 10 %).
-pub fn price_case(typed_cost: i64, typed_price: i64, unit: Unit, units: u32, mode: PriceMode, profit_pct: f64) -> (i64, i64) {
+pub fn price_case(typed_cost: i64, typed_price: i64, unit: Unit, units: f64, mode: PriceMode, profit_pct: f64) -> (i64, i64) {
     let (cost, price) = price_case_f(dollars(typed_cost), dollars(typed_price), dollars(unit.cost_cents), dollars(unit.price_cents), units, mode, profit_pct);
     (cents(cost), cents(price))
 }
@@ -230,8 +237,8 @@ pub fn follows_unit(unit: Unit, mode: PriceMode) -> bool {
 }
 
 /// What buying the case saves against N singles, in cents (negative = the case costs more).
-pub fn savings_cents(unit_price_cents: i64, units: u32, case_price_cents: i64) -> i64 {
-    unit_price_cents * i64::from(units) - case_price_cents
+pub fn savings_cents(unit_price_cents: i64, units: f64, case_price_cents: i64) -> i64 {
+    (unit_price_cents as f64 * units).round() as i64 - case_price_cents
 }
 
 #[cfg(test)]
@@ -243,36 +250,36 @@ mod tests {
     #[test]
     fn markup_mode_is_the_python_formula() {
         // 12 x $1.00 = $12.00 cost, +10 % = $13.20
-        assert_eq!(price_case(0, 0, UNIT, 12, PriceMode::Markup, 0.10), (1200, 1320));
-        assert_eq!(price_case(0, 0, UNIT, 24, PriceMode::Markup, 0.10), (2400, 2640));
-        assert_eq!(price_case(0, 0, UNIT, 1, PriceMode::Markup, 0.0), (100, 100));
+        assert_eq!(price_case(0, 0, UNIT, 12.0, PriceMode::Markup, 0.10), (1200, 1320));
+        assert_eq!(price_case(0, 0, UNIT, 24.0, PriceMode::Markup, 0.10), (2400, 2640));
+        assert_eq!(price_case(0, 0, UNIT, 1.0, PriceMode::Markup, 0.0), (100, 100));
     }
 
     #[test]
     fn pack_discount_comes_off_the_singles_total() {
         // 12 x $1.80 = $21.60, 10 % off = $19.44; cost is still 12 x $1.00
-        assert_eq!(price_case(0, 0, UNIT, 12, PriceMode::PackDiscount { percent: 10.0 }, 0.10), (1200, 1944));
-        assert_eq!(savings_cents(180, 12, 1944), 216);
+        assert_eq!(price_case(0, 0, UNIT, 12.0, PriceMode::PackDiscount { percent: 10.0 }, 0.10), (1200, 1944));
+        assert_eq!(savings_cents(180, 12.0, 1944), 216);
         // rounds to the cent: 6 x $0.99 = 594, 12.5 % off = 519.75 -> 520
         let u = Unit { cost_cents: 50, price_cents: 99 };
-        assert_eq!(price_case(0, 0, u, 6, PriceMode::PackDiscount { percent: 12.5 }, 0.10).1, 520);
+        assert_eq!(price_case(0, 0, u, 6.0, PriceMode::PackDiscount { percent: 12.5 }, 0.10).1, 520);
     }
 
     #[test]
     fn manual_keeps_the_typed_price_but_cost_follows_the_single() {
-        assert_eq!(price_case(0, 1500, UNIT, 12, PriceMode::Manual, 0.10), (1200, 1500));
+        assert_eq!(price_case(0, 1500, UNIT, 12.0, PriceMode::Manual, 0.10), (1200, 1500));
     }
 
     #[test]
     fn without_a_priced_single_the_typed_numbers_stay() {
         let none = Unit { cost_cents: 0, price_cents: 0 };
         // markup works off the typed cost, like the Python form
-        assert_eq!(price_case(2000, 0, none, 12, PriceMode::Markup, 0.10), (2000, 2200));
-        assert_eq!(price_case(2000, 2500, none, 12, PriceMode::Manual, 0.10), (2000, 2500));
-        assert_eq!(price_case(2000, 2500, none, 12, PriceMode::PackDiscount { percent: 5.0 }, 0.10), (2000, 2500));
+        assert_eq!(price_case(2000, 0, none, 12.0, PriceMode::Markup, 0.10), (2000, 2200));
+        assert_eq!(price_case(2000, 2500, none, 12.0, PriceMode::Manual, 0.10), (2000, 2500));
+        assert_eq!(price_case(2000, 2500, none, 12.0, PriceMode::PackDiscount { percent: 5.0 }, 0.10), (2000, 2500));
         // a single with a price but no cost still drives a pack-discount case
         let price_only = Unit { cost_cents: 0, price_cents: 200 };
-        assert_eq!(price_case(2000, 0, price_only, 10, PriceMode::PackDiscount { percent: 10.0 }, 0.10), (2000, 1800));
+        assert_eq!(price_case(2000, 0, price_only, 10.0, PriceMode::PackDiscount { percent: 10.0 }, 0.10), (2000, 1800));
     }
 
     #[test]
@@ -288,24 +295,24 @@ mod tests {
     #[test]
     fn a_pack_discount_can_make_the_case_cheaper_than_its_cost_so_the_caller_can_warn() {
         // 12 x $1.80 less 50 % = $10.80 against a $12.00 cost
-        let (cost, price) = price_case(0, 0, UNIT, 12, PriceMode::PackDiscount { percent: 50.0 }, 0.10);
+        let (cost, price) = price_case(0, 0, UNIT, 12.0, PriceMode::PackDiscount { percent: 50.0 }, 0.10);
         assert!(price < cost);
     }
 
     #[test]
     fn validation() {
-        let ok = CaseSetting::new(Some(CaseLink::Product(1)), 12, PriceMode::PackDiscount { percent: 10.0 });
+        let ok = CaseSetting::new(Some(CaseLink::Product(1)), 12.0, PriceMode::PackDiscount { percent: 10.0 });
         assert_eq!(ok.validate(), Ok(()));
         let with = |units, mode, link| CaseSetting::new(link, units, mode);
         let p = Some(CaseLink::Product(1));
-        assert!(with(0, PriceMode::Markup, p).validate().unwrap_err().contains("Units per case"));
-        assert!(with(10_000, PriceMode::Markup, p).validate().is_err());
-        assert!(with(6, PriceMode::PackDiscount { percent: 0.0 }, p).validate().unwrap_err().contains("pack discount"));
-        assert!(with(6, PriceMode::PackDiscount { percent: 100.0 }, p).validate().is_err());
-        assert!(with(6, PriceMode::PackDiscount { percent: f64::NAN }, p).validate().is_err());
-        assert!(with(6, PriceMode::PackDiscount { percent: 5.0 }, None).validate().unwrap_err().contains("needs a single product"));
-        assert_eq!(with(6, PriceMode::Markup, None).validate(), Ok(()));
-        assert_eq!(with(6, PriceMode::Manual, Some(CaseLink::VariantGroup(2))).validate(), Ok(()));
+        assert!(with(0.0, PriceMode::Markup, p).validate().unwrap_err().contains("Units per case"));
+        assert!(with(10_000.0, PriceMode::Markup, p).validate().is_err());
+        assert!(with(6.0, PriceMode::PackDiscount { percent: 0.0 }, p).validate().unwrap_err().contains("pack discount"));
+        assert!(with(6.0, PriceMode::PackDiscount { percent: 100.0 }, p).validate().is_err());
+        assert!(with(6.0, PriceMode::PackDiscount { percent: f64::NAN }, p).validate().is_err());
+        assert!(with(6.0, PriceMode::PackDiscount { percent: 5.0 }, None).validate().unwrap_err().contains("needs a single product"));
+        assert_eq!(with(6.0, PriceMode::Markup, None).validate(), Ok(()));
+        assert_eq!(with(6.0, PriceMode::Manual, Some(CaseLink::VariantGroup(2))).validate(), Ok(()));
     }
 
     // ── the shared examples of docs/packaging.md (the Python tests give the same answers) ──
@@ -317,19 +324,19 @@ mod tests {
     #[test]
     fn shared_examples_case_from_single() {
         let same = |got: (f64, f64), want: (f64, f64)| assert!(dollars_close(got.0, want.0) && dollars_close(got.1, want.1), "{got:?} vs {want:?}");
-        same(price_case_f(0.0, 0.0, 1.00, 1.80, 24, PriceMode::Markup, 0.10), (24.00, 26.40));
-        same(price_case_f(0.0, 0.0, 1.00, 1.80, 24, PriceMode::PackDiscount { percent: 5.0 }, 0.10), (24.00, 41.04));
-        same(price_case_f(0.0, 39.99, 1.00, 1.80, 24, PriceMode::Manual, 0.10), (24.00, 39.99));
-        assert_eq!(savings_cents(180, 24, 4104), 216);
+        same(price_case_f(0.0, 0.0, 1.00, 1.80, 24.0, PriceMode::Markup, 0.10), (24.00, 26.40));
+        same(price_case_f(0.0, 0.0, 1.00, 1.80, 24.0, PriceMode::PackDiscount { percent: 5.0 }, 0.10), (24.00, 41.04));
+        same(price_case_f(0.0, 39.99, 1.00, 1.80, 24.0, PriceMode::Manual, 0.10), (24.00, 39.99));
+        assert_eq!(savings_cents(180, 24.0, 4104), 216);
     }
 
     #[test]
     fn shared_examples_single_from_case() {
         let same = |got: (f64, f64), want: (f64, f64)| assert!(dollars_close(got.0, want.0) && dollars_close(got.1, want.1), "{got:?} vs {want:?}");
-        same(price_single_f(24.00, 30.00, 24, SingleMode::Follow { premium_pct: 20.0 }, 0.0), (1.00, 1.50));
-        same(price_single_f(25.00, 30.00, 24, SingleMode::Follow { premium_pct: 0.0 }, 0.0), (1.0417, 1.25));
-        same(price_single_f(24.00, 30.00, 24, SingleMode::Manual, 1.75), (1.00, 1.75));
-        same(price_single_f(0.0, 0.0, 24, SingleMode::Follow { premium_pct: 20.0 }, 1.75), (0.0, 1.75)); // nothing to derive from
+        same(price_single_f(24.00, 30.00, 24.0, SingleMode::Follow { premium_pct: 20.0 }, 0.0), (1.00, 1.50));
+        same(price_single_f(25.00, 30.00, 24.0, SingleMode::Follow { premium_pct: 0.0 }, 0.0), (1.0417, 1.25));
+        same(price_single_f(24.00, 30.00, 24.0, SingleMode::Manual, 1.75), (1.00, 1.75));
+        same(price_single_f(0.0, 0.0, 24.0, SingleMode::Follow { premium_pct: 20.0 }, 1.75), (0.0, 1.75)); // nothing to derive from
     }
 
     #[test]
@@ -351,7 +358,7 @@ mod tests {
         assert!(SingleMode::Follow { premium_pct: 500.1 }.validate().is_err());
         assert!(SingleMode::Follow { premium_pct: f64::NAN }.validate().is_err());
         assert!(SingleMode::Manual.validate().is_ok());
-        let mut c = CaseSetting::new(Some(CaseLink::Product(1)), 24, PriceMode::Markup);
+        let mut c = CaseSetting::new(Some(CaseLink::Product(1)), 24.0, PriceMode::Markup);
         c.master = Master::Case;
         assert_eq!(c.validate(), Ok(()));
         c.link = Some(CaseLink::VariantGroup(1));

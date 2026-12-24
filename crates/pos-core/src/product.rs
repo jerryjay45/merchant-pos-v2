@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::{
+    quantity::SoldBy,
     discount::DiscountLevel,
     packaging::{JoinGroup, JoinPreview, PackInfo, Packaging, PackagingOutcome},
     product_edit::{Group, GroupKind, PriceGroup, ProductDetail, ProductError, ProductWrite, UpdateOutcome},
@@ -99,6 +100,8 @@ pub trait ProductRepository: Send + Sync {
     /// What "the group takes over" would change for a single cut from a case, without changing
     /// anything: `group` is the alias or variant group it would join.
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, case_profit_pct: f64) -> Result<JoinPreview, ProductError>;
+    /// How an alias or variant group's products are sold; `None` while it has none.
+    fn group_sold_by(&self, kind: GroupKind, id: i64) -> Result<Option<SoldBy>, StorageError>;
     /// How a product sits in a case/single pair.
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError>;
     /// Products a case can be made of, matching `search` by name or barcode. A case can't be made
@@ -142,6 +145,9 @@ impl<T: ProductRepository + ?Sized> ProductRepository for Arc<T> {
     }
     fn preview_join_group(&self, single_id: i64, group: (GroupKind, i64), join: &JoinGroup, pct: f64) -> Result<JoinPreview, ProductError> {
         (**self).preview_join_group(single_id, group, join, pct)
+    }
+    fn group_sold_by(&self, kind: GroupKind, id: i64) -> Result<Option<SoldBy>, StorageError> {
+        (**self).group_sold_by(kind, id)
     }
     fn pack_info(&self, id: i64) -> Result<PackInfo, StorageError> {
         (**self).pack_info(id)

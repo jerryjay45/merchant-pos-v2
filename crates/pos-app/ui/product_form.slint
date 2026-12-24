@@ -154,6 +154,10 @@ export component ProductForm inherits Rectangle {
     in property <bool> editing;
     /// Non-empty: this product can't be edited here yet; the text says why.
     in property <string> notice;
+    // "Sold by": 0 each, 1 lb, 2 kg. Locked when the case takes it from what it is made of.
+    in-out property <int> sold-by-index;
+    in property <bool> sold-by-locked;
+    property <string> unit: root.sold-by-index == 1 ? "lb" : root.sold-by-index == 2 ? "kg" : "";
     in-out property <string> barcode;
     in-out property <string> name;
     in-out property <string> cost;
@@ -372,7 +376,14 @@ export component ProductForm inherits Rectangle {
                         }
 
                         Rectangle { height: 4px; }
-                        FieldLabel { text: "Cost"; }
+                        FieldLabel { text: "Sold by"; }
+                        Select {
+                            options: ["Each", "Weight: lb", "Weight: kg"];
+                            index <=> root.sold-by-index;
+                            active: root.notice == "" && !root.sold-by-locked;
+                            selected(i) => { root.case-changed(); }
+                        }
+                        FieldLabel { text: root.case ? "Cost of the whole case" : root.unit != "" ? "Cost per " + root.unit : "Cost"; }
                         cost-field := Field {
                             text <=> root.cost;
                             placeholder: "0.00";
@@ -555,7 +566,7 @@ export component ProductForm inherits Rectangle {
                                 spacing: 12px;
                                 Labeled {
                                     width: 110px;
-                                    label: "Units per case";
+                                    label: root.unit != "" ? root.unit + " per case" : "Units per case";
                                     Field {
                                         text <=> root.pk-units;
                                         focus-token: root.tk-pk-units;
@@ -681,7 +692,7 @@ export component ProductForm inherits Rectangle {
                             }
                             if root.case-kind != 0 : Labeled {
                                 width: 110px;
-                                label: "Units per case";
+                                label: root.unit != "" ? root.unit + " per case" : "Units per case";
                                 Field {
                                     text <=> root.case-units;
                                     placeholder: "12";
@@ -698,7 +709,7 @@ export component ProductForm inherits Rectangle {
                                 spacing: 12px;
                                 Labeled {
                                     width: 110px;
-                                    label: "Units in this case";
+                                    label: root.unit != "" ? root.unit + " in this case" : "Units in this case";
                                     Field {
                                         text <=> root.case-units;
                                         focus-token: root.tk-sg-units;
