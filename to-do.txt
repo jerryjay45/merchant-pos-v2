@@ -1,0 +1,1 @@
+- case products in stock tab and stock adjust button in products add/edit window
