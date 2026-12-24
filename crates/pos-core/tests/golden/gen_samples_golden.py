@@ -9,6 +9,9 @@ import utils.receipt_formatter as rf
 from utils.receipt_layout import Layout
 from utils.receipt_samples import preview_lines, sample_biz, REPORT_KINDS
 from datetime import datetime as _dt
+import utils.receipt_samples as samples
+
+samples.gct_rate = lambda: 0.165  # the sample sale reads the shop's rate from its database
 
 
 class FakeDT(_dt):

@@ -29,6 +29,7 @@ RECEIPTS.append({"receipt_number": "T01-0100", "created_at": "2026-11-16T09:05:0
 RECEIPTS.append({"receipt_number": "T01-0101", "created_at": "garbage", "cashier_name": "", "items": []})
 RECEIPTS.append({"receipt_number": "T01-0102", "created_at": "2026-11-16 14:03", "cashier_name": "A", "items": [{"product_name": "NOTED", "quantity": 1, "note": "  no onions  "}, {"product_name": "NOTE2", "quantity": 2, "note": ""}, {"product_name": "NOQTY"}]})
 RECEIPTS.append({"receipt_number": "T01-0103", "created_at": "2026-11-16 14:03:22", "cashier_name": "Z", "items": [{"product_name": "BIG", "quantity": 1000000.5}, {"product_name": "SMALL", "quantity": 0.001}, {"product_name": "THIRD", "quantity": 0.3333333}]})
+RECEIPTS.append({"receipt_number": "T01-0104", "created_at": "2026-12-20 14:03:22", "cashier_name": "W", "items": [{"product_name": "CHICKEN BACK", "quantity": 2.35, "unit": "lb"}, {"product_name": "A WEIGHED PRODUCT WITH A VERY LONG NAME THAT WRAPS", "quantity": 0.5, "unit": "kg"}, {"product_name": "BREAD", "quantity": 2}]})
 SETTINGS = [dict(DEFAULTS), {**DEFAULTS, "pickup_title": ""}, {**DEFAULTS, "pickup_title": "  ORDER READY  ", "pickup_show_cashier": "1"},
             {**DEFAULTS, "pickup_show_time": "0", "pickup_bold_items": "0"}, {**DEFAULTS, "pickup_show_cashier": "1", "pickup_show_time": "0", "pickup_title": ""}]
 tickets = []

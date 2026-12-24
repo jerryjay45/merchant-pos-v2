@@ -26,7 +26,8 @@ fn standalone_in_group(conn: &Connection, group_id: i64) -> Result<Vec<(i64, i64
         .prepare(
             "SELECT id, cost, selling_price FROM products
              WHERE group_id = ?1 AND alias_group_id IS NULL AND variant_group_id IS NULL
-               AND (is_case = 0 OR case_master = 'case')",
+               AND (is_case = 0 OR case_master = 'case')
+               AND cost > 0", // no cost (imported stock): keep the price it has
         )
         .map_err(storage)?;
     let rows = stmt
@@ -346,6 +347,17 @@ mod tests {
         assert!(all_groups(&db).is_empty());
         let p = db.get(id).unwrap().unwrap();
         assert_eq!((p.group_id, p.price_cents), (None, 1000));
+    }
+
+    #[test]
+    fn a_markup_change_leaves_the_price_of_a_product_with_no_cost() {
+        let db = ProductsDb::open_in_memory().unwrap();
+        let g = db.add_markup_group("GENERAL").unwrap();
+        db.add(&write("9", "IMPORTED", 0, 500, Some(g.id)), 0.10).unwrap();
+        let change = [MarkupChange { group_id: g.id, markup: 0.5 }];
+        assert_eq!(db.count_repriced_by_markups(&change).unwrap(), 0);
+        assert_eq!(db.save_markups(&change, 0.10).unwrap().products_repriced, 0);
+        assert_eq!(price_of(&db, "9"), 5.0);
     }
 
     #[test]

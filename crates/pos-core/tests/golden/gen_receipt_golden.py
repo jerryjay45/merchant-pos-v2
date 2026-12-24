@@ -51,15 +51,15 @@ BIZ = [
 ]
 
 
-def item(name, qty, price, gct=0.0, disc=0.0):
-    return {"product_name": name, "quantity": qty, "unit_price": price, "line_total": round(qty * price, 2), "discount_amount": disc, "gct_amount": gct}
+def item(name, qty, price, gct=0.0, disc=0.0, unit=None):
+    return {"unit": unit, "product_name": name, "quantity": qty, "unit_price": price, "line_total": round(qty * price, 2), "discount_amount": disc, "gct_amount": gct}
 
 
 def rcpt(num, when, method, items, **kw):
     sub = sum(i["line_total"] for i in items)
     gct = sum(i["gct_amount"] for i in items)
     r = {"receipt_number": num, "created_at": when, "payment_method": method, "cashier_name": "SAMPLE CASHIER", "status": "completed",
-         "subtotal": sub, "gct_amount": gct, "discount_amount": 0.0, "total": sub + gct, "items": items,
+         "gct_rate": 0.165, "subtotal": sub, "gct_amount": gct, "discount_amount": 0.0, "total": sub + gct, "items": items,
          "cash_tendered": None, "change_given": None, "card_amount": None}
     r.update(kw)
     return r
@@ -77,6 +77,9 @@ RECEIPTS = {
     "longcashier": rcpt("01-0006", "2026-02-29 10:00:00", "cash", [item("TEA", 1, 99.99)], cashier_name="MARIA ELIZABETH VANESSA GONSALVES-BROWNE", cash_tendered=100.0, change_given=0.01),
     "rounding": rcpt("01-0007", "2026-12-31", "cash", [item("ODD", 1, 0.125), item("ODD2", 1, 2.675), item("ODD3", 3, 1.005), item("NEG", 1, -4.5)], cash_tendered=0.0, change_given=0.0),
 }
+RECEIPTS["weighed"] = rcpt("01-0008", "2026-12-20 10:00:00", "cash", [item("CHICKEN BACK", 2.35, 180.0, unit="lb"), item("OXTAIL", 0.5, 1900.0, 156.75, unit="kg"), item("BREAD", 2, 600.0),
+    item("A WEIGHED PRODUCT WITH A VERY LONG NAME THAT WRAPS", 1234.125, 99.99, unit="lb")], cash_tendered=200000.0, change_given=1.0, gct_rate=0.15)
+RECEIPTS["norate"] = rcpt("01-0011", "2026-12-20 11:00:00", "card", [item("TEA", 1, 99.99)], gct_rate=None)
 
 cases = []
 
@@ -106,6 +109,8 @@ for width in (32, 38, 56):
             CUR["layout"] = L
             for reason, by in zip(REASONS, BYS):
                 r = RECEIPTS["cash"] if reason != REASONS[2] else RECEIPTS["frac"]
+                if reason == REASONS[1]:
+                    r = RECEIPTS["weighed"]
                 add("void", {"receipt": r, "biz": b, "voided_by": by, "reason": reason}, L, width, "$", rf.format_void_lines(r, b, by, reason, "$", width))
                 for rtype in (("full", "partial", "weird") if (width == 38 and bi == 0) else ("full", "partial")):
                     add("refund", {"receipt": r, "biz": b, "refund_amount": 500.0 if rtype != "full" else r["total"], "refund_type": rtype, "refunded_by": by, "reason": reason},
@@ -119,8 +124,14 @@ def session(**kw):
 
 SESSIONS = [session(), session(status="open", closed_at=None, user_id=None, cashier_seq=None, id=7), session(user_id=23, cashier_seq=0, id=105, closed_at="", status="OPEN")]
 recs = [RECEIPTS["cash"], RECEIPTS["card"], RECEIPTS["split"], rcpt("01-0009", "2026-10-16 15:00:00", "cash", [item("BREAD", 2.5, 600.0)], status="voided"),
-        rcpt("01-0010", "2026-10-16 15:30:00", "card", SAMPLE_ITEMS[:1] + [item("BREAD", 1, 600.0)])]
-VOIDED = [{"receipt_number": "01-0004", "created_at": "2026-10-16 15:10:00", "total": 750.0, "reason": "Customer changed mind"},
+        rcpt("01-0010", "2026-10-16 15:30:00", "card", SAMPLE_ITEMS[:1] + [item("BREAD", 1, 600.0)]), RECEIPTS["weighed"], rcpt("01-0012", "2026-10-16 16:00:00", "cash", [item("TEA", 1, 99.99)], status="refunded")]
+MONEY = [None, {"gross": 9810.0, "refunds": 500.0, "gct_net": 204.2, "cash": 7000.0, "card": 2810.0, "exchanges": 0},
+         {"gross": 10.0, "refunds": 25.5, "gct_net": 0.0, "cash": 10.0, "card": 0.0, "exchanges": 2}]
+REFUNDS = [{"receipt_number": "01-0001", "amount": 500.0, "reason": "A very long reason that goes on and on past thirty characters", "by_name": "MARIA ELIZABETH VANESSA GONSALVES-BROWNE"},
+           {"receipt_number": "01-0002", "amount": 5.0, "reason": None, "by_name": ""}]
+PAID = [{"kind": "paid_out", "amount": 300.0, "reason": "Ice", "recorded_by_name": "SAMPLE SUPERVISOR"},
+        {"kind": "safe_drop", "amount": 12000.0, "reason": "Evening drop to the back office safe as usual", "recorded_by_name": None}]
+VOIDED = [{"receipt_number": "01-0004", "created_at": "2026-10-16 15:10:00", "total": 750.0, "reason": "Customer changed mind", "voided_at": "2026-10-16 15:12:00", "voided_by_name": "MARIA ELIZABETH VANESSA GONSALVES-BROWNE"},
           {"receipt_number": "T01-0123456", "created_at": "2026-10-16 15:50:00", "total": 12345678.9, "reason": "A very long reason that goes on and on and on past thirty characters"},
           {"receipt_number": "01-0006", "created_at": "2026-10-16 16:10:00", "total": 5.0, "reason": None}]
 GROUPS = [{"group_name": "GROCERY", "item_count": 12, "total_sales": 4200.0}, {"group_name": "FROZEN FOODS & MEATS DEPARTMENT NORTH WING", "item_count": 80.5, "total_sales": 3940000.0},
@@ -157,9 +168,15 @@ for rep_pass in (0, 1):
                     "biz": b, "opened_by": "SAMPLE SUPERVISOR" if (ri + rep_pass) % 2 == 0 else "", "closed_by": "SAMPLE SUPERVISOR" if rtype != "x" else "",
                     "report_type": rtype, "group_totals": GROUPS if (ci + rep_pass) % 2 == 0 else None,
                     "voided_receipts": VOIDED if withvoid else None, "all_receipts": all_r, "cash": CASH[ci]}
+            money = MONEY[(ri + ci) % 3]
+            args.update(money=money, refunds=REFUNDS if ci % 3 else None, paid_outs=PAID if ci % 2 else None)
+            cash = CASH[ci]
+            if cash and ri == 0:
+                cash = dict(cash, blind=rep_pass == 0, cashier_count=None if rep_pass == 0 else 123.45)
+            args["cash"] = cash
             out = rf.format_session_lines(sess, tot, args["cashier_name"], b, opened_by=args["opened_by"], closed_by=args["closed_by"], currency="$",
                                           report_type=rtype, group_totals=args["group_totals"], voided_receipts=args["voided_receipts"],
-                                          all_receipts=all_r, width=width, cash=CASH[ci])
+                                          all_receipts=all_r, width=width, cash=cash, money=money, refunds=args["refunds"], paid_outs=args["paid_outs"])
             add("session", args, L, width, "$", out)
 
 labels = [[s, session_label(s)] for s in SESSIONS + [session(user_id=None, cashier_seq=3, id=9), session(user_id=5, cashier_seq=None, id=0)]]

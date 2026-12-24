@@ -8,6 +8,7 @@ use crate::{
     print_layout::Layout,
     receipt_format::{
         format_refund_lines, format_sale_lines, format_session_lines, format_void_lines, Biz, GroupTotal, Receipt, ReportType, SaleItem, SessionInfo,
+        CashRemoved, RefundPaid, SessionMoney,
         SessionReport, SessionTotals, VoidedReceipt,
     },
     setup_settings::BusinessDetails,
@@ -46,12 +47,13 @@ impl SampleKind {
 }
 
 fn item(name: &str, qty: f64, price: f64, gct: f64) -> SaleItem {
-    SaleItem { product_name: name.into(), quantity: qty, unit_price: price, gct_amount: gct, line_total: qty * price, discount_amount: 0.0 }
+    SaleItem { product_name: name.into(), quantity: qty, unit_price: price, gct_amount: gct, line_total: qty * price, discount_amount: 0.0, unit: None }
 }
 
 /// The sale shown in the sale preview (and the first of the report's receipts).
 pub fn sample_receipt() -> Receipt {
     Receipt {
+        gct_rate: None,
         receipt_number: "01-0001".into(),
         created_at: "2026-10-16 10:30:00".into(),
         payment_method: "cash".into(),
@@ -77,6 +79,7 @@ pub fn sample_session_receipts() -> Vec<Receipt> {
     let mk = |num: &str, when: &str, method: &str, items: Vec<SaleItem>| {
         let total: f64 = items.iter().map(|i| i.line_total).sum();
         Receipt {
+            gct_rate: None,
             receipt_number: num.into(),
             created_at: when.into(),
             payment_method: method.into(),
@@ -113,7 +116,13 @@ pub fn sample_session() -> SessionInfo {
 }
 
 pub fn sample_session_voided() -> Vec<VoidedReceipt> {
-    vec![VoidedReceipt { receipt_number: "01-0004".into(), created_at: "2026-10-16 15:10:00".into(), total: 750.0, reason: Some("Customer changed mind".into()) }]
+    vec![VoidedReceipt { receipt_number: "01-0004".into(), created_at: "2026-10-16 15:10:00".into(), total: 750.0, reason: Some("Customer changed mind".into()), ..VoidedReceipt::default() }]
+}
+
+pub fn sample_money(receipts: &[Receipt]) -> SessionMoney {
+    let gross: f64 = receipts.iter().map(|r| r.total).sum();
+    let card: f64 = receipts.iter().filter(|r| r.payment_method == "card").map(|r| r.total).sum();
+    SessionMoney { gross, refunds: 500.0, gct_net: receipts.iter().map(|r| r.gct_amount).sum(), cash: gross - card, card, exchanges: 0 }
 }
 
 pub fn sample_session_totals(receipts: &[Receipt], voided: &[VoidedReceipt]) -> SessionTotals {
@@ -204,11 +213,19 @@ pub fn preview_lines(kind: SampleKind, biz: &Biz, currency: &str, lay: &Layout, 
                 width,
                 cash: None,
                 layout: lay,
+                money: Some(&sample_money(&receipts)),
+                refunds: &[RefundPaid {
+                    receipt_number: "01-0001".into(),
+                    amount: 500.0,
+                    reason: Some("Damaged item".into()),
+                    by_name: Some("SAMPLE SUPERVISOR".into()),
+                }],
+                paid_outs: &[CashRemoved { safe_drop: false, amount: 300.0, reason: "Ice".into(), recorded_by_name: Some("SAMPLE SUPERVISOR".into()) }],
                 now,
             })
         }
         SampleKind::Void => format_void_lines(&r, biz, "SAMPLE SUPERVISOR", "Customer changed mind", currency, width, lay, now),
         SampleKind::Refund => format_refund_lines(&r, biz, 500.0, "partial", "SAMPLE SUPERVISOR", "Damaged item", currency, width, lay, now),
-        SampleKind::Sale => format_sale_lines(&r, biz, currency, width, lay, gct_rate_pct),
+        SampleKind::Sale => format_sale_lines(&Receipt { gct_rate: Some(gct_rate_pct / 100.0), ..r }, biz, currency, width, lay),
     }
 }
