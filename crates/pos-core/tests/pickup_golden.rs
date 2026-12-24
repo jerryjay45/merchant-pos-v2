@@ -40,6 +40,7 @@ fn receipt_of(v: &Value) -> PickupReceipt {
                 product_name: s(&i["product_name"]),
                 quantity: i.get("quantity").and_then(Value::as_f64).unwrap_or(1.0),
                 note: i["note"].as_str().map(str::to_string),
+                unit: i["unit"].as_str().map(str::to_string),
             })
             .collect(),
     }

@@ -1,6 +1,6 @@
 //! The lines the Python formatter produced (`tests/golden/gen_receipt_golden.py`) for a spread of
 //! receipts, paper widths, business details, layouts and session reports. The Rust formatter must
-//! give the same lines, kind for kind. (Python hard-codes "GCT (16.5%):" on a sale; the Rust formatter
+//! give the same lines, kind for kind.:" on a sale; the Rust formatter
 //! prints the rate it is given, so these cases pass 16.5.)
 
 use pos_core::{
@@ -8,7 +8,8 @@ use pos_core::{
     print_layout::Layout,
     receipt_format::{
         format_refund_lines, format_sale_lines, format_session_lines, format_void_lines, session_label, Biz, CashSummary, GroupTotal, Receipt, ReportType,
-        SaleItem, SessionInfo, SessionReport, SessionTotals, VoidedReceipt,
+        SaleItem, SessionInfo,
+        CashRemoved, RefundPaid, SessionMoney, SessionReport, SessionTotals, VoidedReceipt,
     },
 };
 use serde_json::Value;
@@ -34,6 +35,7 @@ fn biz_of(v: &Value) -> Biz {
 
 fn receipt_of(v: &Value) -> Receipt {
     Receipt {
+        gct_rate: v["gct_rate"].as_f64(),
         receipt_number: s(&v["receipt_number"]),
         created_at: s(&v["created_at"]),
         payment_method: s(&v["payment_method"]),
@@ -49,6 +51,7 @@ fn receipt_of(v: &Value) -> Receipt {
                         gct_amount: num(&i["gct_amount"]),
                         line_total: num(&i["line_total"]),
                         discount_amount: num(&i["discount_amount"]),
+                        unit: i["unit"].as_str().map(str::to_string),
                     })
                     .collect()
             })
@@ -106,6 +109,8 @@ fn cash_of(v: &Value) -> Option<CashSummary> {
         variance: num(&v["variance"]),
         counted_by: v["counted_by"].as_str().map(str::to_string),
         no_sale_opens: v["no_sale_opens"].as_i64().unwrap_or(0),
+        cashier_count: v["cashier_count"].as_f64(),
+        blind: v["blind"].as_bool().unwrap_or(false),
     })
 }
 
@@ -128,7 +133,7 @@ fn every_receipt_the_python_formatter_prints_comes_out_the_same() {
         let (width, currency, lay) = (c["width"].as_u64().unwrap() as usize, s(&c["currency"]), layout_of(&c["layout"]));
         let a = &c["args"];
         let got = match s(&c["fn"]).as_str() {
-            "sale" => format_sale_lines(&receipt_of(&a["receipt"]), &biz_of(&a["biz"]), &currency, width, &lay, 16.5),
+            "sale" => format_sale_lines(&receipt_of(&a["receipt"]), &biz_of(&a["biz"]), &currency, width, &lay),
             "void" => format_void_lines(&receipt_of(&a["receipt"]), &biz_of(&a["biz"]), &s(&a["voided_by"]), &s(&a["reason"]), &currency, width, &lay, &now),
             "refund" => format_refund_lines(
                 &receipt_of(&a["receipt"]),
@@ -153,6 +158,8 @@ fn every_receipt_the_python_formatter_prints_comes_out_the_same() {
                                 created_at: s(&x["created_at"]),
                                 total: num(&x["total"]),
                                 reason: x["reason"].as_str().map(str::to_string),
+                                voided_at: x["voided_at"].as_str().map(str::to_string),
+                                voided_by_name: x["voided_by_name"].as_str().map(str::to_string),
                             })
                             .collect()
                     })
@@ -173,7 +180,31 @@ fn every_receipt_the_python_formatter_prints_comes_out_the_same() {
                 let session = session_of(&a["session"]);
                 let biz = biz_of(&a["biz"]);
                 let cash = cash_of(&a["cash"]);
+                let opt = |v: &Value| v.as_str().map(str::to_string);
+                let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+                let money = a["money"].as_object().map(|_| {
+                    let m = &a["money"];
+                    SessionMoney {
+                        gross: num(&m["gross"]),
+                        refunds: num(&m["refunds"]),
+                        gct_net: num(&m["gct_net"]),
+                        cash: num(&m["cash"]),
+                        card: num(&m["card"]),
+                        exchanges: m["exchanges"].as_i64().unwrap_or(0),
+                    }
+                });
+                let refunds: Vec<RefundPaid> = list(&a["refunds"])
+                    .iter()
+                    .map(|r| RefundPaid { receipt_number: s(&r["receipt_number"]), amount: num(&r["amount"]), reason: opt(&r["reason"]), by_name: opt(&r["by_name"]) })
+                    .collect();
+                let paid_outs: Vec<CashRemoved> = list(&a["paid_outs"])
+                    .iter()
+                    .map(|p| CashRemoved { safe_drop: p["kind"] == "safe_drop", amount: num(&p["amount"]), reason: s(&p["reason"]), recorded_by_name: opt(&p["recorded_by_name"]) })
+                    .collect();
                 format_session_lines(&SessionReport {
+                    money: money.as_ref(),
+                    refunds: &refunds,
+                    paid_outs: &paid_outs,
                     session: &session,
                     totals: &totals,
                     cashier_name: &s(&a["cashier_name"]),

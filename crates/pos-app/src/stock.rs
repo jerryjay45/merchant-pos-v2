@@ -147,7 +147,7 @@ fn show_products(win: &SupervisorWindow, s: &State, rows: &[StockRow]) {
             id: i32::try_from(r.id).unwrap_or(i32::MAX),
             name: r.name.as_str().into(),
             group: r.group.as_str().into(),
-            stock: stock_text(r.stock, s.threshold).into(),
+            stock: stock_text(r.stock, s.threshold, &r.unit).into(),
             level: StockLevel::of(r.stock, s.threshold).code(),
             note: r.shared_with.as_ref().map(|g| format!("shared with {g}")).unwrap_or_default().into(),
         })
@@ -211,7 +211,7 @@ fn show_pools(win: &SupervisorWindow, s: &State, rows: &[PoolRow]) {
         .map(|p| PoolRowData {
             id: i32::try_from(p.id).unwrap_or(i32::MAX),
             name: p.name.as_str().into(),
-            stock: stock_text(p.stock, s.threshold).into(),
+            stock: stock_text(p.stock, s.threshold, &p.unit).into(),
             level: StockLevel::of(p.stock, s.threshold).code(),
         })
         .collect();
@@ -309,25 +309,26 @@ impl Env {
 
     // ── adjust dialog ──
 
-    fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: f64) {
+    fn show_stock_in_dialog(&self, win: &SupervisorWindow, stock: f64, unit: &str) {
         let threshold = self.st.lock().unwrap().threshold;
-        win.set_adj_current(stock_words(stock).into());
+        win.set_adj_current(stock_words(stock, unit).into());
         win.set_adj_level(StockLevel::of(stock, threshold).code());
     }
 
     fn open_adjust(&self, win: &SupervisorWindow, target: Target) {
-        let (title, stock, note) = match target {
+        let (title, stock, unit, note) = match target {
             Target::Product(id) => match self.ctx.products.stock_of(id) {
                 Ok(Some(r)) => (
                     r.name,
                     r.stock,
+                    r.unit,
                     r.shared_with.map(|g| format!("Shared with the variant group {g}: all its flavours use the same stock.")).unwrap_or_default(),
                 ),
                 Ok(None) => return self.reload_all(win), // it was deleted meanwhile
                 Err(e) => return win.set_st_empty(format!("Could not open the product: {e}").into()),
             },
             Target::Pool(id) => match self.ctx.products.pool_of(id) {
-                Ok(Some(p)) => (p.name, p.stock, "A variant group: all its flavours share this stock.".to_string()),
+                Ok(Some(p)) => (p.name, p.stock, p.unit, "A variant group: all its flavours share this stock.".to_string()),
                 Ok(None) => return self.reload_all(win),
                 Err(e) => return win.set_st_pool_empty(format!("Could not open the group: {e}").into()),
             },
@@ -339,7 +340,7 @@ impl Env {
         win.set_adj_reason_index(0);
         win.set_adj_qty("".into());
         win.set_adj_feedback("".into());
-        self.show_stock_in_dialog(win, stock);
+        self.show_stock_in_dialog(win, stock, &unit);
         win.set_adj_open(true);
     }
 
@@ -351,10 +352,9 @@ impl Env {
     fn adjust(&self, win: &SupervisorWindow, add: bool) {
         let Some(target) = self.st.lock().unwrap().target else { return };
         let qty = match parse_qty(&win.get_adj_qty()) {
-            Ok(q) => i64::from(q),
+            Ok(q) => q,
             Err(e) => return self.feedback(win, false, &e),
         };
-        let qty = qty as f64;
         let delta = if add { qty } else { -qty };
         let reason = REASONS.get(win.get_adj_reason_index().max(0) as usize).copied().unwrap_or("Other");
         let result = match target {
@@ -363,7 +363,11 @@ impl Env {
         };
         match result {
             Ok(change) => {
-                self.show_stock_in_dialog(win, change.after);
+                let unit = match target {
+                    Target::Product(id) => self.ctx.products.stock_of(id).ok().flatten().map(|r| r.unit),
+                    Target::Pool(id) => self.ctx.products.pool_of(id).ok().flatten().map(|p| p.unit),
+                };
+                self.show_stock_in_dialog(win, change.after, &unit.unwrap_or_default());
                 self.feedback(win, true, &change.message());
                 win.set_adj_qty("".into()); // so a second click can't apply it twice
                 self.reload_all(win); // the lists behind the dialog follow

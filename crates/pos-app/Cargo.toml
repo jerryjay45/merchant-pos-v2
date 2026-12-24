@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 pos-core = { path = "../pos-core" }
 pos-db = { path = "../pos-db" }
+pos-print = { path = "../pos-print" }
 slint = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 

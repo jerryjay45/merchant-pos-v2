@@ -16,8 +16,10 @@ pub mod pickup_ticket;
 pub mod print_layout;
 pub mod print_settings;
 pub mod receipt_format;
+pub mod receipt_samples;
 pub mod printer_check;
 pub mod printer_profiles;
+pub mod printer_setup;
 pub mod packaging;
 pub mod product_edit;
 pub mod quick_keys;
@@ -38,7 +40,7 @@ pub use nav::{areas_for, Area, Page};
 pub use product::{Membership, Pager, ProductPage, ProductQuery, ProductRepository, ProductRow};
 pub use user::{Role, User, UserRecord};
 pub use product_edit::{
-    parse_cost, price_from_markup, price_hint, warnings_for_edit, Group, GroupKind, GroupSync, PriceGroup, ProductDetail,
+    barcode_warning, form_price, parse_cost, price_from_markup, price_hint, warnings_for_edit, Group, GroupKind, GroupSync, PriceGroup, ProductDetail,
     ProductDraft, ProductError, ProductWarning, ProductWrite, UpdateOutcome,
 };
 pub use discount::{

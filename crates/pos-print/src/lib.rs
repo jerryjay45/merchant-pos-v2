@@ -7,10 +7,12 @@
 pub mod files;
 pub mod job;
 pub mod manager;
+pub mod queues;
 pub mod service;
 pub mod transport;
 
 pub use files::{safe_folder_name, safe_num, save_text_copy};
 pub use job::{run_job, text_to_raw, Payload, PrintJob};
 pub use service::{PrintEvent, PrintService};
+pub use queues::{Commands, FakePrinterSystem, PrinterSystem, RealPrinterSystem};
 pub use transport::{FileTransport, MockTransport, PrinterError, SystemTransport, Transport};

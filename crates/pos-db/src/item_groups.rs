@@ -442,6 +442,25 @@ pub(crate) fn save(conn: &mut Connection, kind: GroupKind, s: &GroupSave, case_p
         out.removed = remove.len() as u32;
     }
 
+    // everyone in a group is sold the same way
+    let mut units = std::collections::BTreeSet::new();
+    let mut unit_of = |sql: String, id: i64| -> Result<(), ProductError> {
+        let mut stmt = tx.prepare(&sql).map_err(storage)?;
+        let rows = stmt.query_map([id], |r| r.get::<_, Option<String>>(0)).map_err(storage)?;
+        for unit in rows {
+            units.insert(unit.map_err(storage)?.unwrap_or_else(|| "each".to_string()));
+        }
+        Ok(())
+    };
+    unit_of(format!("SELECT sold_by FROM products WHERE {col} = ?1"), group_id)?;
+    for pid in &add {
+        unit_of("SELECT sold_by FROM products WHERE id = ?1".to_string(), *pid)?;
+    }
+    if units.len() > 1 {
+        let names = units.into_iter().collect::<Vec<_>>().join(", ");
+        return Err(invalid(format!("A group's products must all be sold the same way. These are sold by: {names}.")));
+    }
+
     // put products in
     for pid in &add {
         let row = tx
@@ -531,6 +550,7 @@ mod tests {
 
     fn w(barcode: &str, name: &str, cost: i64, price: i64) -> ProductWrite {
         ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -640,7 +660,7 @@ mod tests {
         let g = db.create_price_group(GroupKind::Variant, "DOVE").unwrap();
         member(&db, GroupKind::Variant, g.id, "D1", "DOVE 100G", 400, 600);
         let mut case = w("DC", "DOVE 6 PACK", 0, 0);
-        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(g.id)), 6, PriceMode::Markup));
+        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(g.id)), 6.0, PriceMode::Markup));
         db.add(&case, PCT).unwrap();
         let e = db.delete_item_group(GroupKind::Variant, g.id).unwrap_err().to_string();
         assert!(e.contains("DOVE 6 PACK") && e.contains("different variant group"), "{e}");
@@ -731,7 +751,7 @@ mod tests {
         let single = member(&db, GroupKind::Alias, g, "S", "SINGLE", 100, 200);
         let mut sw = w("S", "SINGLE", 100, 200);
         sw.alias_group_id = Some(g);
-        let case = Packaging::AddCase(NewCase { units: 12, barcode: "C".into(), name: "CASE".into(), mode: PriceMode::Markup, price_cents: 0 });
+        let case = Packaging::AddCase(NewCase { units: 12.0, barcode: "C".into(), name: "CASE".into(), mode: PriceMode::Markup, price_cents: 0 });
         db.save(Some(single), &sw, Some(&case), PCT).unwrap();
         let case_id = db.item_groups(GroupKind::Alias, &q("")).unwrap(); // (just to touch the list)
         let _ = case_id;
@@ -772,7 +792,7 @@ mod tests {
     #[test]
     fn cases_and_singles_that_follow_a_case_are_not_listed_and_are_refused() {
         let db = ProductsDb::open_in_memory().unwrap();
-        let single = Packaging::AddSingle(NewSingle { units: 12, barcode: "SP".into(), name: "SINGLE P".into(), mode: SingleMode::Follow { premium_pct: 10.0 }, price_cents: 0 });
+        let single = Packaging::AddSingle(NewSingle { units: 12.0, barcode: "SP".into(), name: "SINGLE P".into(), mode: SingleMode::Follow { premium_pct: 10.0 }, price_cents: 0 });
         let case = db.save(None, &w("CP", "CASE P", 1200, 2000), Some(&single), PCT).unwrap();
         let (cid, sid) = (case.id, case.created_id.unwrap());
         let listed = ids(&db.groupable_products(GroupKind::Alias, None, "", 300).unwrap());
@@ -792,7 +812,7 @@ mod tests {
     fn a_single_whose_case_follows_the_single_can_be_ticked() {
         let db = ProductsDb::open_in_memory().unwrap();
         let s = prod(&db, "S", 100, 200, 0);
-        let add_case = Packaging::AddCase(NewCase { units: 6, barcode: "C".into(), name: "C".into(), mode: PriceMode::Markup, price_cents: 0 });
+        let add_case = Packaging::AddCase(NewCase { units: 6.0, barcode: "C".into(), name: "C".into(), mode: PriceMode::Markup, price_cents: 0 });
         db.save(Some(s), &w("S", "P S", 100, 200), Some(&add_case), PCT).unwrap();
         assert!(ids(&db.groupable_products(GroupKind::Variant, None, "", 300).unwrap()).contains(&s));
     }
@@ -888,7 +908,7 @@ mod tests {
         let g = db.save_item_group(GroupKind::Variant, &GroupSave { add: vec![a], ..gs(None, "VC", 1.0, 200) }, PCT).unwrap().id;
         let gc = Packaging::AddGroupCase(NewGroupCase {
             variant_group_id: g,
-            case: NewCase { units: 12, barcode: "GC".into(), name: "GCASE".into(), mode: PriceMode::Markup, price_cents: 0 },
+            case: NewCase { units: 12.0, barcode: "GC".into(), name: "GCASE".into(), mode: PriceMode::Markup, price_cents: 0 },
         });
         db.save(None, &w("GC0", "GC", 0, 0), Some(&gc), PCT).unwrap();
         let r = db.save_item_group(GroupKind::Variant, &gs(Some(g), "VC", 2.0, 400), PCT).unwrap();

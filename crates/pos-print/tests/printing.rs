@@ -177,7 +177,7 @@ fn the_pickup_ticket_goes_to_its_own_printer_only_when_it_is_on_and_named() {
         receipt_number: "T01-0042".into(),
         created_at: "2026-11-16 12:30:00".into(),
         cashier_name: Some("Test".into()),
-        items: vec![PickupItem { product_name: "Chicken Combo".into(), quantity: 2.0, note: None }],
+        items: vec![PickupItem { product_name: "Chicken Combo".into(), quantity: 2.0, note: None, unit: None }],
     };
     let off = load_pickup_settings(&db).unwrap();
     assert!(pickup_job(&receipt, &off, &s, false).is_none(), "off by default");

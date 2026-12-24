@@ -18,6 +18,8 @@ use slint::ComponentHandle;
 
 mod groups;
 mod item_groups;
+mod printer_setup;
+mod printing;
 mod setup_pages;
 mod stock_settings;
 mod users_page;
@@ -216,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
     let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
     let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone() });
+    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("add-user") {
@@ -363,7 +365,7 @@ mod ui_tests {
     use pos_core::{PackRole, ProductRepository, Role, User};
     use pos_db::{ConfigDb, ProductsDb, UsersDb};
 
-    use crate::{supervisor, BusinessState, CheckoutState, DrawerState, PermState, SupervisorWindow, TaxState, UsersState};
+    use crate::{supervisor, BusinessState, CheckoutState, DrawerState, PermState, PrinterSetupState, SupervisorWindow, TaxState, UsersState};
 
     fn window() -> (SupervisorWindow, Arc<supervisor::Ctx>) {
         init_backend();
@@ -371,6 +373,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
@@ -436,6 +439,44 @@ mod ui_tests {
         assert_eq!(ctx.products.pack_info(single).unwrap().role, PackRole::None);
     }
 
+    fn a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight() {
+        use pos_core::quantity::SoldBy;
+        let (win, ctx) = window();
+        let mut p = pw("CB", "CHICKEN BACK", 200, 300);
+        p.sold_by = SoldBy::Lb;
+        let single = ctx.products.add(&p, 0.10).unwrap();
+
+        // a regular item: add its case of 18.5 lb
+        win.invoke_edit_product(single as i32);
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (1, false));
+        win.set_form_pk_on(true);
+        win.set_form_pk_units("18.5".into());
+        win.set_form_pk_name("CHICKEN BACK BOX".into());
+        win.set_form_pk_barcode("BOX1".into());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+
+        // the case is measured like its single, and the box is locked
+        let case = id_of(&ctx, "BOX1");
+        win.invoke_edit_product(case as i32);
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (1, true));
+        assert_eq!(win.get_form_case_units().to_string(), "18.5");
+        win.invoke_form_cancel();
+
+        // a new product starts as Each again, and half a piece is refused
+        win.invoke_add_product();
+        assert_eq!((win.get_form_sold_by_index(), win.get_form_sold_by_locked()), (0, false));
+        win.set_form_barcode("E1".into());
+        win.set_form_name("EGGS".into());
+        win.set_form_cost("1.00".into());
+        win.set_form_pk_on(true);
+        win.set_form_pk_units("2.5".into());
+        win.set_form_pk_name("EGG BOX".into());
+        win.set_form_pk_barcode("E2".into());
+        win.invoke_form_save();
+        assert!(win.get_form_error().contains("whole number"), "{}", win.get_form_error());
+    }
+
     fn a_regular_item_can_add_its_case() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -496,6 +537,41 @@ mod ui_tests {
     }
     /// Slint's platform belongs to the thread that set it, and the test harness gives every test its
     /// own thread, so all the UI scenarios run one after another from `ui_scenarios` below.
+    fn a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price() {
+        let (win, ctx) = window();
+        ctx.products.add(&pw("TAKEN1", "OLD COLA", 100, 150), 0.10).unwrap();
+        ctx.products.add(&pw("NOCOST", "NO COST", 0, 8000), 0.10).unwrap();
+
+        win.invoke_add_product();
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+        win.set_form_barcode("taken1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_barcode_warning().contains("already used by OLD COLA"), "{}", win.get_form_barcode_warning());
+        win.set_form_barcode("FREE1".into());
+        win.invoke_form_barcode_changed();
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+
+        // the new single's box: taken by another product, or the same as this one's
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        win.set_form_sg_barcode("FREE1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_sg_barcode_warning().contains("Same barcode"), "{}", win.get_form_sg_barcode_warning());
+        win.set_form_sg_barcode("TAKEN1".into());
+        win.invoke_form_barcode_changed();
+        assert!(win.get_form_sg_barcode_warning().contains("OLD COLA"));
+        win.invoke_form_cancel();
+
+        // its own barcode is not "taken", and saving with no cost keeps the price
+        let id = id_of(&ctx, "NOCOST");
+        win.invoke_edit_product(id as i32);
+        assert_eq!(win.get_form_barcode_warning().to_string(), "");
+        assert!(win.get_form_price_text().contains("80.00"), "{}", win.get_form_price_text());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        assert_eq!(ctx.products.get(id).unwrap().unwrap().price_cents, 8000);
+    }
+
     fn init_backend() {
         use std::cell::Cell;
         thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
@@ -523,8 +599,10 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -545,7 +623,7 @@ mod ui_tests {
         d.variant_group_id = Some(dove.id);
         ctx.products.add(&d, 0.10).unwrap();
         let mut case = w("DC", "DOVE 6 PACK", 0, 0);
-        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(dove.id)), 6, PriceMode::Markup));
+        case.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(dove.id)), 6.0, PriceMode::Markup));
         ctx.products.add(&case, 0.10).unwrap();
 
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
@@ -585,6 +663,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         ctx.config.set("stock_tracking", "1").unwrap();
         ctx.config.set("low_stock_threshold", "8").unwrap();
@@ -639,6 +718,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
@@ -652,6 +732,7 @@ mod ui_tests {
 
     fn pw(barcode: &str, name: &str, cost: i64, price: i64) -> pos_core::ProductWrite {
         pos_core::ProductWrite {
+            sold_by: Default::default(),
             barcode: barcode.into(),
             name: name.into(),
             cost_cents: cost,
@@ -850,6 +931,22 @@ mod ui_tests {
         win.invoke_adj_remove();
         assert_eq!(win.get_adj_feedback().to_string(), "Removed 6. Stock is now -0.5 (oversold by 0.5).");
         win.invoke_adj_close();
+
+        // a weighed product shows its unit and takes a part weight
+        let mut sugar = pw("W", "SUGAR BULK", 100, 150);
+        sugar.sold_by = pos_core::quantity::SoldBy::from_index(1);
+        let sugar_id = ctx.products.add(&sugar, 0.10).unwrap();
+        win.invoke_page_selected("stock".into());
+        pump();
+        win.invoke_st_adjust(sugar_id as i32);
+        win.set_adj_qty("2.5".into());
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_current().to_string(), "2.5 lb");
+        pump(); // the list behind the dialog reloads, and may order itself differently
+        let rows = win.get_st_rows();
+        let listed = (0..rows.row_count()).filter_map(|i| rows.row_data(i)).find(|r| r.name == "SUGAR BULK").unwrap();
+        assert_eq!(listed.stock.to_string(), "2.5 lb \u{26a0}");
+        win.invoke_adj_close();
     }
 
     // ── Setup pages ──
@@ -861,6 +958,7 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let out = Arc::new(AtomicBool::new(false));
         let flag = out.clone();
@@ -1140,17 +1238,147 @@ mod ui_tests {
         assert!(ctx.users.get_user(sole).unwrap().is_some());
     }
 
+    // ── Printing > Printer Setup ──
+
+    fn printer_window() -> (SupervisorWindow, Arc<supervisor::Ctx>, pos_print::FakePrinterSystem) {
+        init_backend();
+        let fake = pos_print::FakePrinterSystem::default();
+        *fake.queues.lock().unwrap() = vec![
+            pos_core::printer_check::PrintQueue { name: "EPSON TM-T20".into(), driver: "EPSON TM-T88 Receipt".into(), port: "USB001".into() },
+            pos_core::printer_check::PrintQueue { name: "Text Printer".into(), driver: "Generic / Text Only".into(), port: "LPT1:".into() },
+        ];
+        fake.widths.lock().unwrap().insert("EPSON TM-T20".into(), 79);
+        fake.widths.lock().unwrap().insert("Text Printer".into(), 216);
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(fake.clone()),
+        });
+        let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        (win, ctx, fake)
+    }
+
+    fn printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure() {
+        use pos_core::ConfigRepository;
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, fake) = printer_window();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("printersetup".into());
+        let s = win.global::<PrinterSetupState>();
+        let note = |i: usize| s.get_notes().row_data(i).map(|n| (n.text.to_string(), n.level));
+
+        // opens on what is saved (the defaults), with the installed printers listed
+        assert_eq!(s.get_queues().row_count(), 2);
+        assert_eq!((s.get_width_index(), s.get_copies_index(), s.get_drawer(), s.get_p_enabled()), (2, 0, false, false));
+        assert_eq!(s.get_width_note().to_string(), "Prints about 38 characters per line.");
+        assert_eq!(note(0).unwrap(), ("No printer chosen: receipts go to the Windows default printer.".to_string(), 1));
+
+        // choosing a printer says what is known about it; a text-only driver gets a green light for raw
+        s.set_r_printer("epson tm-t20".into());
+        s.invoke_printer_changed();
+        assert_eq!(note(0).unwrap().1, 0);
+        assert!(note(0).unwrap().0.starts_with("Raw printing: bytes go straight to the printer"));
+        assert_eq!(note(1).unwrap(), ("Connected on USB001.".to_string(), 1));
+        s.set_r_printer("nowhere".into());
+        s.invoke_printer_changed();
+        assert_eq!(note(0).unwrap().1, 2, "a printer that is not installed is a warning");
+
+        // Detect reads the driver's width: 79 mm becomes the 80 mm size; a 216 mm (A4) driver is not a receipt width
+        s.set_r_printer("EPSON TM-T20".into());
+        s.invoke_detect();
+        assert_eq!(s.get_width_index(), 3);
+        assert_eq!(s.get_width_note().to_string(), "Driver reports 79 mm — set to 80 mm.");
+        s.set_r_printer("Text Printer".into());
+        s.invoke_detect();
+        assert_eq!(s.get_width_index(), 3, "left as it was");
+        assert!(s.get_width_note().contains("which isn't a receipt width"));
+        s.set_r_printer("EPSON TM-T20".into());
+
+        // validation: pickup switched on with no printer, then the same printer twice
+        s.set_p_enabled(true);
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Not saved — Choose the serving-station printer, or untick the pickup ticket.");
+        assert!(!s.get_status_ok());
+        s.set_p_printer(" epson tm-t20 ".into());
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "Not saved — The pickup printer is the same as the receipt printer. Choose a different one.");
+        assert!(ctx.config.get("receipt_printer_name").unwrap().is_none(), "nothing was written");
+
+        // saving writes everything together
+        s.set_p_printer("KITCHEN".into());
+        s.set_copies_index(1);
+        s.set_drawer(true);
+        s.set_drawer_when_index(0);
+        s.set_print_default(false);
+        s.invoke_save();
+        assert_eq!(s.get_status().to_string(), "✓  Printer setup saved.");
+        for (k, v) in [("receipt_printer_name", "EPSON TM-T20"), ("receipt_paper_width_mm", "80"), ("receipt_copies", "2"), ("cash_drawer_kick_on_cash_sale", "1"),
+                       ("cash_drawer_kick_when", "before"), ("checkout_print_receipt_default", "0"), ("pickup_enabled", "1"), ("pickup_printer_name", "KITCHEN"), ("pickup_copies", "1")] {
+            assert_eq!(ctx.config.get(k).unwrap().as_deref(), Some(v), "{k}");
+        }
+
+        // an unsaved edit is caught at logout, naming the page
+        s.set_copies_index(3);
+        s.invoke_edited();
+        win.invoke_logout();
+        assert_eq!(win.get_confirm_title().to_string(), "Unsaved changes");
+        assert!(win.get_confirm_message().contains("Printer Setup"), "{}", win.get_confirm_message());
+        win.invoke_cancelled();
+        s.set_copies_index(1);
+
+        // the test receipt: saved copies (2), the drawer first (it opens while the receipt prints), ESC/POS
+        ctx.config.set("receipt_printer_escpos", "1").unwrap();
+        s.invoke_test_receipt();
+        assert_eq!(s.get_status().to_string(), "✓  Test receipt sent to the receipt printer.");
+        pump();
+        let jobs = fake.mock.jobs();
+        assert_eq!(jobs.len(), 3, "the drawer pulse, then two copies");
+        assert!(jobs.iter().all(|(q, _)| q == "EPSON TM-T20"));
+        assert_eq!(jobs[0].1, pos_core::escpos::drawer_kick_bytes(2));
+        for (_, data) in &jobs[1..] {
+            assert!(data.starts_with(&[0x1b, 0x40]));
+            assert!(data.windows(8).any(|w| w == b"MY STORE"), "the sample business is printed");
+        }
+        assert_eq!(win.get_print_warning().to_string(), "");
+
+        // the pickup test ticket goes to its own printer, even though only the test asked for it
+        s.set_p_enabled(false);
+        s.invoke_test_ticket();
+        assert_eq!(s.get_status().to_string(), "✓  Test ticket sent to the pickup printer.");
+        pump();
+        let ticket = fake.mock.jobs().pop().unwrap();
+        assert_eq!(ticket.0, "KITCHEN");
+        assert!(ticket.1.windows(4).any(|w| w == b"0042"), "the big order number");
+        s.set_p_printer("".into());
+        s.invoke_test_ticket();
+        assert_eq!(s.get_status().to_string(), "Choose a printer first.");
+        s.set_p_printer("KITCHEN".into());
+
+        // a printer that fails: the sale-side is untouched; a warning bar appears and can be dismissed
+        *fake.mock.fail_with.lock().unwrap() = Some("printer offline".into());
+        s.invoke_test_receipt();
+        pump();
+        assert!(win.get_print_warning().contains("Printer problem: printer offline"), "{}", win.get_print_warning());
+        win.invoke_print_warning_dismissed();
+        assert_eq!(win.get_print_warning().to_string(), "");
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
+            ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
             ("setup_business_saves_exactly_what_is_typed_and_can_clear_a_field", setup_business_saves_exactly_what_is_typed_and_can_clear_a_field),
             ("setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python", setup_tax_asks_before_changing_the_terminal_id_and_stores_the_rate_like_python),
             ("setup_checkout_cash_drawer_and_permissions_save_and_guard_logout", setup_checkout_cash_drawer_and_permissions_save_and_guard_logout),
             ("setup_users_list_add_edit_protect_the_last_manager_and_delete", setup_users_list_add_edit_protect_the_last_manager_and_delete),
+            ("printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure", printer_setup_lists_checks_detects_saves_and_test_prints_with_a_warning_on_failure),
             ("a_missing_single_barcode_is_refused_and_nothing_is_saved", a_missing_single_barcode_is_refused_and_nothing_is_saved),
             ("the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost", the_first_product_added_to_a_new_variant_group_gives_the_group_its_cost),
             ("the_groups_page_lists_deletes_and_explains_a_refusal", the_groups_page_lists_deletes_and_explains_a_refusal),

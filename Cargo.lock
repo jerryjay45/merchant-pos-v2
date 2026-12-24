@@ -3548,6 +3548,7 @@ dependencies = [
  "i-slint-backend-testing",
  "pos-core",
  "pos-db",
+ "pos-print",
  "slint",
  "slint-build",
 ]

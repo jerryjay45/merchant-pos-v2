@@ -2,6 +2,7 @@
 //! (tests/test_packaging.py) and the shared examples of docs/packaging.md.
 
 use pos_core::{
+    quantity::SoldBy,
     case_pricing::{CaseLink, CaseSetting, Master, PriceMode, SingleMode},
     catalog::{CatalogRepository, MarkupChange},
     discount::{DiscountSetting, SlotSetting, SlotSource},
@@ -30,6 +31,7 @@ fn db() -> ProductsDb {
 
 fn w(barcode: &str, name: &str, cost: i64, price: i64) -> ProductWrite {
     ProductWrite {
+        sold_by: Default::default(),
         barcode: barcode.into(),
         name: name.into(),
         cost_cents: cost,
@@ -50,6 +52,7 @@ fn add(db: &ProductsDb, barcode: &str, name: &str, cost: i64, price: i64) -> i64
 /// The write that saves a product exactly as it is now.
 fn write_of(d: &ProductDetail) -> ProductWrite {
     ProductWrite {
+        sold_by: d.sold_by,
         barcode: d.barcode.clone(),
         name: d.name.clone(),
         cost_cents: d.cost_cents,
@@ -128,11 +131,11 @@ fn money(r: &Row, cost: f64, price: f64) {
 }
 
 fn single_spec(barcode: &str) -> NewSingle {
-    NewSingle { units: 24, barcode: barcode.into(), name: "COLA 330ML".into(), mode: SingleMode::Follow { premium_pct: 20.0 }, price_cents: 0 }
+    NewSingle { units: 24.0, barcode: barcode.into(), name: "COLA 330ML".into(), mode: SingleMode::Follow { premium_pct: 20.0 }, price_cents: 0 }
 }
 
 fn case_spec(barcode: &str) -> NewCase {
-    NewCase { units: 24, barcode: barcode.into(), name: "COLA CASE 24".into(), mode: PriceMode::Markup, price_cents: 0 }
+    NewCase { units: 24.0, barcode: barcode.into(), name: "COLA CASE 24".into(), mode: PriceMode::Markup, price_cents: 0 }
 }
 
 /// A new case the shop enters itself, with its single cut from it: (case id, single id).
@@ -208,7 +211,7 @@ fn two_cases_may_follow_one_master_single() {
     let db = db();
     let s = add(&db, "S1", "SINGLE", 100, 180);
     let mut six = case_spec("C6");
-    six.units = 6;
+    six.units = 6.0;
     six.name = "PACK 6".into();
     let a = db.save(Some(s), &w("S1", "SINGLE", 100, 180), Some(&Packaging::AddCase(six)), PCT).unwrap().created_id.unwrap();
     let b = db.save(Some(s), &w("S1", "SINGLE", 100, 180), Some(&Packaging::AddCase(case_spec("C24"))), PCT).unwrap().created_id.unwrap();
@@ -278,7 +281,7 @@ fn a_following_single_moves_with_the_case() {
     assert_eq!(out.update.repriced_single.as_deref(), Some("COLA 330ML"));
     money(&row(&db, single), 1.25, 1.80);
     // fewer units per case: dearer singles
-    edit(&db, case, |p| p.case.as_mut().unwrap().units = 12).unwrap();
+    edit(&db, case, |p| p.case.as_mut().unwrap().units = 12.0).unwrap();
     money(&row(&db, single), 2.50, 3.60);
     // a premium of 0 %
     edit(&db, case, |p| p.case.as_mut().unwrap().single_mode = SingleMode::Follow { premium_pct: 0.0 }).unwrap();
@@ -373,7 +376,7 @@ fn bad_input_is_refused_before_anything_is_saved() {
     s.name = "".into();
     specs.push(s);
     let mut s = single_spec("S2");
-    s.units = 0;
+    s.units = 0.0;
     specs.push(s);
     let mut s = single_spec("S3");
     s.mode = SingleMode::Manual;
@@ -476,7 +479,7 @@ fn the_group_takes_over_a_single_that_followed_a_case() {
     db.with_conn(|c| c.execute("UPDATE products SET stock = 120 WHERE id = ?1", [single]).unwrap());
     let join = JoinGroup { mode: PriceMode::Markup, price_cents: 0 };
     let pre = db.preview_join_group(single, (GroupKind::Variant, 1), &join, PCT).unwrap();
-    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24, 120.0, 40.0, 160.0));
+    assert_eq!((pre.case_name.as_str(), pre.units, pre.moved_stock, pre.group_stock_before, pre.group_stock_after), ("COLA CASE 24", 24.0, 120.0, 40.0, 160.0));
     assert_eq!((pre.old_cost_cents, pre.old_price_cents, pre.new_cost_cents, pre.new_price_cents), (2400, 3000, 288000, 316800));
     // previewing changed nothing
     assert_eq!(row(&db, case).master.as_deref(), Some("case"));
@@ -513,7 +516,7 @@ fn a_case_of_a_whole_variant_group_takes_its_numbers_from_the_group() {
     let mut member = w("D1", "DOVE LAVENDER", 12000, 25000);
     member.variant_group_id = Some(1);
     let member = db.add(&member, PCT).unwrap();
-    let g = NewGroupCase { variant_group_id: 1, case: NewCase { units: 6, barcode: "G6".into(), name: "DOVE 6 PACK".into(), mode: PriceMode::Markup, price_cents: 0 } };
+    let g = NewGroupCase { variant_group_id: 1, case: NewCase { units: 6.0, barcode: "G6".into(), name: "DOVE 6 PACK".into(), mode: PriceMode::Markup, price_cents: 0 } };
     let out = db.save(Some(member), &write_of(&db.get(member).unwrap().unwrap()), Some(&Packaging::AddGroupCase(g)), PCT).unwrap();
     let case = out.created_id.unwrap();
     let r = row(&db, case);
@@ -525,7 +528,7 @@ fn a_case_of_a_whole_variant_group_takes_its_numbers_from_the_group() {
     assert!(c.follow_group_discount);
     // an unknown group is refused and saves nothing
     let n = count(&db);
-    let g = NewGroupCase { variant_group_id: 99, case: NewCase { units: 6, barcode: "G7".into(), name: "X".into(), mode: PriceMode::Markup, price_cents: 0 } };
+    let g = NewGroupCase { variant_group_id: 99, case: NewCase { units: 6.0, barcode: "G7".into(), name: "X".into(), mode: PriceMode::Markup, price_cents: 0 } };
     let e = db.save(None, &w("N1", "NEW", 1, 2), Some(&Packaging::AddGroupCase(g)), PCT).unwrap_err();
     assert_eq!(invalid(e), "Pick the variant group the case is made of.");
     assert_eq!(count(&db), n);
@@ -538,7 +541,7 @@ fn a_variant_group_case_tells_follow_the_group_from_custom_with_no_discount() {
         .add(
             &{
                 let mut c = w("G6", "DOVE 6 PACK", 0, 0);
-                c.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(1)), 6, PriceMode::Markup));
+                c.case = Some(CaseSetting::new(Some(CaseLink::VariantGroup(1)), 6.0, PriceMode::Markup));
                 c.case.as_mut().unwrap().follow_group_discount = true;
                 c
             },
@@ -604,7 +607,7 @@ fn interop_read_pair_from_python() {
     assert_eq!(db.pack_info(case).unwrap().role, PackRole::CaseMaster);
     assert_eq!(db.pack_info(single).unwrap().role, PackRole::SingleFollower);
     let d = db.get(case).unwrap().unwrap().case.unwrap();
-    assert_eq!((d.master, d.units, d.single_mode), (Master::Case, 24, SingleMode::Follow { premium_pct: 20.0 }));
+    assert_eq!((d.master, d.units, d.single_mode), (Master::Case, 24.0, SingleMode::Follow { premium_pct: 20.0 }));
     edit(&db, case, |p| {
         p.cost_cents = 3000;
         p.price_cents = 3600;
@@ -678,7 +681,7 @@ fn the_parent_picker_filters_in_the_query_and_keeps_variant_members() {
     // 5 cases whose names sort before the real product
     for i in 0..5 {
         let mut c = w(&format!("C{i}"), &format!("AAA CASE {i}"), 100, 200);
-        c.case = Some(pos_core::CaseSetting::new(None, 6, pos_core::PriceMode::Markup));
+        c.case = Some(pos_core::CaseSetting::new(None, 6.0, pos_core::PriceMode::Markup));
         db.add(&c, 0.10).unwrap();
     }
     let real = add(&db, "R1", "AAA REAL SINGLE", 100, 200);
@@ -714,4 +717,57 @@ fn an_edit_that_matches_a_members_stale_own_cost_still_updates_the_group() {
     let out = db.update(id, &edit, 0.10).unwrap();
     assert_eq!(out.group_sync.map(|s| (s.cost_cents, s.price_cents)), Some((100, 200)), "the edit reached the group");
     assert_eq!(db.get(id).unwrap().unwrap().cost_cents, 100);
+}
+
+// ── weighed goods ─────────────────────────────────────────────────────────
+
+fn add_weighed(db: &ProductsDb, barcode: &str, name: &str, unit: SoldBy) -> i64 {
+    let mut p = w(barcode, name, 100, 150);
+    p.sold_by = unit;
+    db.add(&p, PCT).unwrap()
+}
+
+fn unit(db: &ProductsDb, id: i64) -> SoldBy {
+    db.get(id).unwrap().unwrap().sold_by
+}
+
+#[test]
+fn a_weighed_case_of_18_and_a_half_pounds_prices_and_cuts_its_single_in_pounds() {
+    let db = db();
+    let mut p = w("BOX", "CHICKEN BOX", 3700, 5550);
+    p.sold_by = SoldBy::Lb;
+    let single = NewSingle { units: 18.5, ..single_spec("LB") };
+    let out = db.save(None, &p, Some(&Packaging::AddSingle(single)), PCT).unwrap();
+    let (case, loose) = (out.id, out.created_id.unwrap());
+    assert_eq!(db.get(case).unwrap().unwrap().case.unwrap().units, 18.5);
+    assert_eq!((unit(&db, case), unit(&db, loose)), (SoldBy::Lb, SoldBy::Lb));
+    near(row(&db, loose).cost, 2.0);
+}
+
+#[test]
+fn part_of_a_piece_is_refused_unless_the_item_is_weighed() {
+    let db = db();
+    let single = NewSingle { units: 2.5, ..single_spec("S") };
+    let e = db.save(None, &w("BOX", "BOX", 1000, 1500), Some(&Packaging::AddSingle(single)), PCT).unwrap_err();
+    assert_eq!(invalid(e), "Units per case must be a whole number unless the item is sold by lb or kg.");
+    assert_eq!(count(&db), 0, "nothing was saved");
+}
+
+#[test]
+fn changing_the_unit_of_a_single_carries_to_its_case() {
+    let db = db();
+    let (case, single) = make_pair(&db, "C", "S");
+    edit(&db, single, |p| p.sold_by = SoldBy::Kg).unwrap();
+    assert_eq!((unit(&db, case), unit(&db, single)), (SoldBy::Kg, SoldBy::Kg));
+}
+
+#[test]
+fn a_group_takes_only_products_sold_the_same_way() {
+    let db = db();
+    db.with_conn(|c| c.execute("INSERT INTO variant_groups (id, name, cost, selling_price) VALUES (9, 'CUTS', 1.0, 1.5)", [])).unwrap();
+    let first = add_weighed(&db, "A", "A", SoldBy::Lb);
+    edit(&db, first, |p| p.variant_group_id = Some(9)).unwrap();
+    let each = add_weighed(&db, "B", "B", SoldBy::Each);
+    let e = edit(&db, each, |p| p.variant_group_id = Some(9)).unwrap_err();
+    assert_eq!(invalid(e), "That group is sold by lb. Set \"Sold by\" to match before adding this product.");
 }

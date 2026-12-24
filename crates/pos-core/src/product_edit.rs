@@ -6,6 +6,7 @@
 
 use thiserror::Error;
 
+use crate::quantity::SoldBy;
 use crate::{case_pricing::CaseSetting, discount::DiscountSetting, product::Membership, repo::StorageError};
 
 /// Highest cost the form accepts, in cents (the Python form allows up to 999,999.00).
@@ -67,12 +68,14 @@ pub struct ProductDetail {
     pub discounts: DiscountSetting,
     /// `Some` for a case / pack item.
     pub case: Option<CaseSetting>,
+    pub sold_by: SoldBy,
     pub membership: Membership,
 }
 
 /// What the form collects (before `normalized`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProductDraft {
+    pub sold_by: SoldBy,
     pub barcode: String,
     pub name: String,
     pub cost_cents: i64,
@@ -87,6 +90,7 @@ pub struct ProductDraft {
 /// A draft after validation, with the price worked out. This is what gets stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProductWrite {
+    pub sold_by: SoldBy,
     pub barcode: String,
     pub name: String,
     pub cost_cents: i64,
@@ -146,6 +150,28 @@ pub fn price_from_markup(cost_cents: i64, markup: f64) -> i64 {
     (cost_cents as f64 * (1.0 + markup)).round() as i64
 }
 
+/// The price the product form shows and saves. With no cost there is nothing to work from, so the
+/// product keeps the price it had (`kept_cents`, 0 for a new one), as in the Python form.
+pub fn form_price(cost_cents: i64, markup: f64, kept_cents: i64) -> i64 {
+    if cost_cents <= 0 {
+        return kept_cents;
+    }
+    price_from_markup(cost_cents, markup)
+}
+
+/// The warning under a new barcode box, or None when the barcode is free. `owner` is the product
+/// that has it now, `own_id` the product being edited, `other_box` a second new barcode on the form.
+pub fn barcode_warning(code: &str, own_id: Option<i64>, owner: Option<(i64, String)>, other_box: &str) -> Option<String> {
+    let code = crate::packaging::clean_code(code);
+    if code.is_empty() {
+        return None;
+    }
+    match owner {
+        Some((id, name)) if Some(id) != own_id => Some(format!("\u{26a0} Barcode already used by {name}")),
+        _ => (code == crate::packaging::clean_code(other_box)).then(|| "\u{26a0} Same barcode as this product's own".to_string()),
+    }
+}
+
 /// Text typed in the Cost box -> cents, without going through floating point.
 /// Accepts `12`, `12.5`, `12.50`, `.5`, `1,200.00`, `$3.99`; at most two decimals.
 pub fn parse_cost(text: &str) -> Result<i64, ProductError> {
@@ -203,6 +229,7 @@ impl ProductDraft {
             }
         }
         Ok(ProductWrite {
+            sold_by: self.sold_by,
             price_cents: price_from_markup(d.cost_cents, markup.unwrap_or(0.0)),
             barcode: d.barcode,
             name: d.name,
@@ -265,7 +292,7 @@ mod tests {
     use super::*;
 
     fn draft(barcode: &str, name: &str, cost: i64) -> ProductDraft {
-        ProductDraft { barcode: barcode.into(), name: name.into(), cost_cents: cost, group_id: None, alias_group_id: None, variant_group_id: None, gct: true, discounts: Default::default(), case: None }
+        ProductDraft { sold_by: Default::default(), barcode: barcode.into(), name: name.into(), cost_cents: cost, group_id: None, alias_group_id: None, variant_group_id: None, gct: true, discounts: Default::default(), case: None }
     }
 
     #[test]
@@ -307,11 +334,11 @@ mod tests {
     fn a_case_is_validated_and_cannot_also_be_in_an_alias_or_variant_group() {
         use crate::case_pricing::{CaseLink, PriceMode};
         let case = |units| Some(CaseSetting::new(Some(CaseLink::Product(1)), units, PriceMode::Markup));
-        let ok = ProductDraft { case: case(12), ..draft("1", "X", 100) }.into_write(None).unwrap();
-        assert_eq!(ok.case.map(|c| c.units), Some(12));
-        let bad_units = ProductDraft { case: case(0), ..draft("1", "X", 100) }.into_write(None).unwrap_err();
+        let ok = ProductDraft { case: case(12.0), ..draft("1", "X", 100) }.into_write(None).unwrap();
+        assert_eq!(ok.case.map(|c| c.units), Some(12.0));
+        let bad_units = ProductDraft { case: case(0.0), ..draft("1", "X", 100) }.into_write(None).unwrap_err();
         assert!(bad_units.to_string().contains("Units per case"));
-        let both = ProductDraft { case: case(12), alias_group_id: Some(1), ..draft("1", "X", 100) }.into_write(None).unwrap_err();
+        let both = ProductDraft { case: case(12.0), alias_group_id: Some(1), ..draft("1", "X", 100) }.into_write(None).unwrap_err();
         assert_eq!(both.to_string(), "A case item can't also be in an alias group or a variant group.");
     }
 
@@ -326,6 +353,7 @@ mod tests {
     #[test]
     fn barcode_change_warns_only_when_it_really_changes() {
         let original = ProductDetail {
+            sold_by: Default::default(),
             id: 1, barcode: "ABC123".into(), name: "X".into(), group_id: None, alias_group_id: None,
             variant_group_id: None, cost_cents: 0, price_cents: 0, gct: true, discounts: Default::default(), case: None, membership: Membership::Standalone,
         };

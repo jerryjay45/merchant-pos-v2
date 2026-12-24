@@ -149,11 +149,22 @@ component DiscountSlotEditor inherits VerticalLayout {
     }
 }
 
+component BarcodeNote inherits Text {
+    color: #C0392B;
+    font-size: 11px;
+    font-weight: 700;
+    wrap: word-wrap;
+}
+
 export component ProductForm inherits Rectangle {
     in property <string> title;
     in property <bool> editing;
     /// Non-empty: this product can't be edited here yet; the text says why.
     in property <string> notice;
+    // "Sold by": 0 each, 1 lb, 2 kg. Locked when the case takes it from what it is made of.
+    in-out property <int> sold-by-index;
+    in property <bool> sold-by-locked;
+    property <string> unit: root.sold-by-index == 1 ? "lb" : root.sold-by-index == 2 ? "kg" : "";
     in-out property <string> barcode;
     in-out property <string> name;
     in-out property <string> cost;
@@ -232,6 +243,11 @@ export component ProductForm inherits Rectangle {
     property <int> tk-pk-value;
     callback pack-changed();
     callback generate-barcode(int);
+    /// A barcode box was typed in: the window says whether it is taken.
+    callback barcode-changed();
+    in property <string> barcode-warning;
+    in property <string> sg-barcode-warning;
+    in property <string> pk-barcode-warning;
     callback unlink();
     changed pk-on => { root.pack-changed(); }
 
@@ -360,8 +376,14 @@ export component ProductForm inherits Rectangle {
                             placeholder: "Scan or type barcode";
                             force-upper: true;
                             active: root.notice == "";
-                            accepted => { name-field.focus-input(); }
+                            edited(t) => { root.barcode-changed(); }
+                            accepted => {
+                                root.barcode-changed();
+                                // stay on a taken barcode, so the next scan replaces it
+                                if root.barcode-warning == "" { name-field.focus-input(); } else { self.select-all(); }
+                            }
                         }
+                        if root.barcode-warning != "" : BarcodeNote { text: root.barcode-warning; }
                         FieldLabel { text: "Name *"; }
                         name-field := Field {
                             text <=> root.name;
@@ -372,7 +394,14 @@ export component ProductForm inherits Rectangle {
                         }
 
                         Rectangle { height: 4px; }
-                        FieldLabel { text: "Cost"; }
+                        FieldLabel { text: "Sold by"; }
+                        Select {
+                            options: ["Each", "Weight: lb", "Weight: kg"];
+                            index <=> root.sold-by-index;
+                            active: root.notice == "" && !root.sold-by-locked;
+                            selected(i) => { root.case-changed(); }
+                        }
+                        FieldLabel { text: root.case ? "Cost of the whole case" : root.unit != "" ? "Cost per " + root.unit : "Cost"; }
                         cost-field := Field {
                             text <=> root.cost;
                             placeholder: "0.00";
@@ -555,7 +584,7 @@ export component ProductForm inherits Rectangle {
                                 spacing: 12px;
                                 Labeled {
                                     width: 110px;
-                                    label: "Units per case";
+                                    label: root.unit != "" ? root.unit + " per case" : "Units per case";
                                     Field {
                                         text <=> root.pk-units;
                                         focus-token: root.tk-pk-units;
@@ -584,7 +613,11 @@ export component ProductForm inherits Rectangle {
                                 Field {
                                     text <=> root.pk-barcode;
                                     focus-token: root.tk-pk-barcode;
-                                    accepted => { root.tk-pk-value += 1; }
+                                    edited(t) => { root.barcode-changed(); }
+                                    accepted => {
+                                        root.barcode-changed();
+                                        if root.pk-barcode-warning == "" { root.tk-pk-value += 1; } else { self.select-all(); }
+                                    }
                                     placeholder: "Scan the case's barcode, or Generate one";
                                     force-upper: true;
                                     active: root.notice == "";
@@ -596,6 +629,7 @@ export component ProductForm inherits Rectangle {
                                     clicked => { root.generate-barcode(0); }
                                 }
                             }
+                            if root.pk-barcode-warning != "" : BarcodeNote { text: root.pk-barcode-warning; }
                             HorizontalLayout {
                                 spacing: 12px;
                                 Labeled {
@@ -681,7 +715,7 @@ export component ProductForm inherits Rectangle {
                             }
                             if root.case-kind != 0 : Labeled {
                                 width: 110px;
-                                label: "Units per case";
+                                label: root.unit != "" ? root.unit + " per case" : "Units per case";
                                 Field {
                                     text <=> root.case-units;
                                     placeholder: "12";
@@ -698,7 +732,7 @@ export component ProductForm inherits Rectangle {
                                 spacing: 12px;
                                 Labeled {
                                     width: 110px;
-                                    label: "Units in this case";
+                                    label: root.unit != "" ? root.unit + " in this case" : "Units in this case";
                                     Field {
                                         text <=> root.case-units;
                                         focus-token: root.tk-sg-units;
@@ -727,7 +761,11 @@ export component ProductForm inherits Rectangle {
                                 Field {
                                     text <=> root.sg-barcode;
                                     focus-token: root.tk-sg-barcode;
-                                    accepted => { root.tk-sg-value += 1; }
+                                    edited(t) => { root.barcode-changed(); }
+                                    accepted => {
+                                        root.barcode-changed();
+                                        if root.sg-barcode-warning == "" { root.tk-sg-value += 1; } else { self.select-all(); }
+                                    }
                                     placeholder: "Scan the single's barcode, or Generate one";
                                     force-upper: true;
                                     active: root.notice == "" && !root.sg-locked;
@@ -739,6 +777,7 @@ export component ProductForm inherits Rectangle {
                                     clicked => { root.generate-barcode(1); }
                                 }
                             }
+                            if root.sg-barcode-warning != "" : BarcodeNote { text: root.sg-barcode-warning; }
                             HorizontalLayout {
                                 spacing: 12px;
                                 Labeled {

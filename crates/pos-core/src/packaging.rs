@@ -3,6 +3,7 @@
 //! of the Python app (`save_product`'s `packaging` argument); both apps share one products.db.
 
 use crate::{
+    quantity::case_size_ok,
     case_pricing::{CaseSetting, PriceMode, SingleMode, MAX_PACK_DISCOUNT, MAX_UNITS, MIN_PACK_DISCOUNT},
     product_edit::{GroupKind, ProductError, UpdateOutcome},
 };
@@ -16,7 +17,7 @@ pub fn clean_code(s: &str) -> String {
 /// An existing product's stock moves into the single (cases x units).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewSingle {
-    pub units: u32,
+    pub units: f64,
     pub barcode: String,
     pub name: String,
     pub mode: SingleMode,
@@ -27,7 +28,7 @@ pub struct NewSingle {
 /// This product is a single; a new case of it is created.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewCase {
-    pub units: u32,
+    pub units: f64,
     pub barcode: String,
     pub name: String,
     pub mode: PriceMode,
@@ -71,8 +72,8 @@ pub enum Packaging {
     PairEdit { single_price_cents: Option<i64> },
 }
 
-fn units_ok(units: u32) -> Result<(), ProductError> {
-    if (1..=MAX_UNITS).contains(&units) {
+fn units_ok(units: f64) -> Result<(), ProductError> {
+    if case_size_ok(units, MAX_UNITS) {
         Ok(())
     } else {
         Err(ProductError::Invalid(format!("Units per case must be between 1 and {MAX_UNITS}.")))
@@ -142,7 +143,7 @@ pub struct JoinPreview {
     pub group: String,
     pub group_kind: GroupKind,
     pub case_name: String,
-    pub units: u32,
+    pub units: f64,
     pub old_cost_cents: i64,
     pub old_price_cents: i64,
     pub new_cost_cents: i64,
@@ -195,7 +196,7 @@ pub struct PackInfo {
 mod tests {
     use super::*;
 
-    fn single(units: u32, barcode: &str, name: &str, mode: SingleMode, price: i64) -> Packaging {
+    fn single(units: f64, barcode: &str, name: &str, mode: SingleMode, price: i64) -> Packaging {
         Packaging::AddSingle(NewSingle { units, barcode: barcode.into(), name: name.into(), mode, price_cents: price })
     }
     fn msg(p: Packaging) -> String {
@@ -208,18 +209,18 @@ mod tests {
     #[test]
     fn bad_input_is_refused_with_the_python_messages() {
         let follow = SingleMode::Follow { premium_pct: 20.0 };
-        assert!(single(24, "S1", "COLA", follow, 0).validate().is_ok());
-        assert_eq!(msg(single(24, "S1", " ", follow, 0)), "Enter the single's barcode and name.");
-        assert_eq!(msg(single(0, "S1", "COLA", follow, 0)), "Units per case must be between 1 and 9999.");
-        assert_eq!(msg(single(10_000, "S1", "COLA", follow, 0)), "Units per case must be between 1 and 9999.");
-        assert_eq!(msg(single(24, "S1", "COLA", SingleMode::Manual, 0)), "Enter the single's price.");
-        assert!(single(24, "S1", "COLA", SingleMode::Manual, 175).validate().is_ok());
-        assert!(msg(single(24, "S1", "COLA", SingleMode::Follow { premium_pct: -1.0 }, 0)).contains("premium"));
+        assert!(single(24.0, "S1", "COLA", follow, 0).validate().is_ok());
+        assert_eq!(msg(single(24.0, "S1", " ", follow, 0)), "Enter the single's barcode and name.");
+        assert_eq!(msg(single(0.0, "S1", "COLA", follow, 0)), "Units per case must be between 1 and 9999.");
+        assert_eq!(msg(single(10_000.0, "S1", "COLA", follow, 0)), "Units per case must be between 1 and 9999.");
+        assert_eq!(msg(single(24.0, "S1", "COLA", SingleMode::Manual, 0)), "Enter the single's price.");
+        assert!(single(24.0, "S1", "COLA", SingleMode::Manual, 175).validate().is_ok());
+        assert!(msg(single(24.0, "S1", "COLA", SingleMode::Follow { premium_pct: -1.0 }, 0)).contains("premium"));
     }
 
     #[test]
     fn a_new_case_needs_its_barcode_name_and_a_sane_mode() {
-        let case = |mode, price| NewCase { units: 24, barcode: "C1".into(), name: "CASE".into(), mode, price_cents: price };
+        let case = |mode, price| NewCase { units: 24.0, barcode: "C1".into(), name: "CASE".into(), mode, price_cents: price };
         assert!(Packaging::AddCase(case(PriceMode::Markup, 0)).validate().is_ok());
         assert_eq!(msg(Packaging::AddCase(case(PriceMode::Manual, 0))), "Enter the case's price.");
         assert!(msg(Packaging::AddCase(case(PriceMode::PackDiscount { percent: 0.0 }, 0))).contains("pack discount"));

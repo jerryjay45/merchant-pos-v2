@@ -42,6 +42,8 @@ pub fn int_in(value: &str, lo: i64, hi: i64, fallback: i64) -> i64 {
 pub struct PickupItem {
     pub product_name: String,
     pub quantity: f64,
+    /// "lb" or "kg" for weighed goods.
+    pub unit: Option<String>,
     /// A modifier note ("no onions").
     pub note: Option<String>,
 }
@@ -115,8 +117,12 @@ pub fn format_pickup_lines(receipt: &PickupReceipt, settings: &Values, width: us
     }
     let mut total = 0.0;
     for item in &receipt.items {
-        total += item.quantity;
-        let prefix = format!("{} x ", qty(item.quantity));
+        // a weighed line is one item
+        total += if item.unit.is_some() { 1.0 } else { item.quantity };
+        let prefix = match &item.unit {
+            Some(u) => format!("{} {u}  ", qty(item.quantity)),
+            None => format!("{} x ", qty(item.quantity)),
+        };
         let wrapped = {
             let parts = textwrap::wrap(&item.product_name, 8.max(w.saturating_sub(prefix.chars().count())));
             if parts.is_empty() { vec![String::new()] } else { parts }
@@ -141,9 +147,9 @@ pub fn sample_receipt() -> PickupReceipt {
         created_at: "2026-11-16 12:30:00".into(),
         cashier_name: Some("Test".into()),
         items: vec![
-            PickupItem { product_name: "Chicken Combo".into(), quantity: 2.0, note: None },
-            PickupItem { product_name: "Fries (large)".into(), quantity: 1.0, note: None },
-            PickupItem { product_name: "Bottle of water with a deliberately long name to test wrapping".into(), quantity: 3.0, note: None },
+            PickupItem { product_name: "Chicken Combo".into(), quantity: 2.0, note: None, unit: None },
+            PickupItem { product_name: "Fries (large)".into(), quantity: 1.0, note: None, unit: None },
+            PickupItem { product_name: "Bottle of water with a deliberately long name to test wrapping".into(), quantity: 3.0, note: None, unit: None },
         ],
     }
 }
