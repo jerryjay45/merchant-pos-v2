@@ -24,6 +24,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{supervisor::Ctx, TillKey, TillLine, TillResult, TillWindow};
 
+mod tools;
+
 const CARTS: usize = 3;
 const SHOWN: usize = 30;
 
@@ -73,6 +75,9 @@ struct Till {
     session: i64,
     quick_cash: Vec<f64>,
     last_receipt: Option<Receipt>,
+    /// Price check: the matches listed, and the product shown.
+    price_found: Vec<SellItem>,
+    checked: Option<SellItem>,
 }
 
 #[derive(Clone)]
@@ -439,7 +444,7 @@ impl Env {
                 .map(|l| {
                     let a = l.amounts(t.gct_rate, &t.levels, &today);
                     SaleLine {
-                        product_id: l.item.id,
+                        product_id: l.item.id.max(0), // 0: a misc item
                         barcode: l.item.barcode.clone(),
                         name: l.item.line_name(),
                         qty: l.qty,
@@ -476,7 +481,7 @@ impl Env {
             problems.push("the session's running total was not updated");
         }
         if self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false) {
-            let sold: Vec<(i64, f64)> = sale.lines.iter().map(|l| (l.product_id, l.qty)).collect();
+            let sold: Vec<(i64, f64)> = sale.lines.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.qty)).collect();
             if self.ctx.products.take_sold(&sold).is_err() {
                 problems.push("stock levels were not updated");
             }
@@ -642,6 +647,12 @@ impl Env {
         win.set_ask("".into());
     }
 
+    /// The same sign-in check as the login screen, for a supervisor or manager.
+    fn approves(&self, user: &str, password: &str) -> bool {
+        let user = pos_core::AuthService::new(self.ctx.users.clone()).and_then(|a| a.login(user, password));
+        matches!(user, Ok(User { role: Role::Supervisor | Role::Manager, .. }))
+    }
+
     fn removal(&self, win: &TillWindow, what: Removal) {
         let (auth, count) = {
             let t = self.till.borrow();
@@ -716,10 +727,7 @@ impl Env {
                 }
             }
             Ask::Remove(what) => {
-                // the same sign-in check as the login screen
-                let user = pos_core::AuthService::new(self.ctx.users.clone())
-                    .and_then(|a| a.login(&win.get_ask_user(), &win.get_ask_value()));
-                if matches!(user, Ok(User { role: Role::Supervisor | Role::Manager, .. })) {
+                if self.approves(&win.get_ask_user(), &win.get_ask_value()) {
                     self.close_ask(win);
                     self.remove_now(win, what);
                 } else {
@@ -842,6 +850,8 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         session: 0,
         quick_cash,
         last_receipt: None,
+        price_found: Vec::new(),
+        checked: None,
         carts: Default::default(),
         active: 0,
         mode: SearchMode::default(),
@@ -977,6 +987,18 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     on!(on_end_shift, |e, w| e.end_shift_pressed(w));
     on!(on_ask_other, |e, w| e.change_float(w));
     on!(on_ask_value_changed, |e, w| e.weigh_preview(w));
+    on!(on_open_misc, |e, w| e.open_misc(w));
+    on!(on_misc_changed, |e, w| e.misc_preview(w));
+    on!(on_misc_add, |e, w| e.misc_add(w));
+    on!(on_open_price, |e, w| e.open_price(w));
+    on!(on_price_edited, |e, w| e.price_edited(w));
+    on!(on_price_move, |e, w, step| e.price_move(w, step));
+    on!(on_price_pick, |e, w, i| e.price_pick(w, i));
+    on!(on_price_add, |e, w| e.price_add(w));
+    on!(on_open_remove, |e, w| e.open_remove(w));
+    on!(on_remove_toggle, |e, w, i| e.remove_toggle(w, i));
+    on!(on_remove_confirm, |e, w| e.remove_confirm(w));
+    on!(on_close_tool, |e, w| e.close_tool(w));
 
     let logout = Rc::new(logout);
     {

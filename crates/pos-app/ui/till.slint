@@ -2,6 +2,8 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, CheckRow, Field } from "widgets.slint";
+import { MiscBox, PickLine, PriceBox, RemoveBox } from "till_tools.slint";
+export { PickLine }
 
 export struct TillLine { name: string, qty: string, price: string, discount: string, gct: string, total: string }
 export struct TillKey { label: string, price: string }
@@ -103,6 +105,43 @@ export component TillWindow inherits Window {
     callback ask-cancel();
     callback logout();
 
+    // ── misc item, price check, remove items ("misc", "price", "remove") ──
+    in property <string> tool;
+    in-out property <string> misc-desc;
+    in-out property <string> misc-qty;
+    in-out property <string> misc-price;
+    in-out property <bool> misc-gct;
+    in property <string> misc-preview;
+    in property <bool> misc-ready;
+    in property <string> misc-error;
+    in-out property <string> price-search;
+    in property <[string]> price-results;
+    in-out property <int> price-selected;
+    in property <string> price-name;
+    in property <string> price-price;
+    in property <string> price-gct;
+    in property <string> price-stock;
+    in property <string> price-margin;
+    in property <string> price-message;
+    in property <[PickLine]> remove-lines;
+    in property <bool> remove-needs-approval;
+    in-out property <string> remove-user;
+    in-out property <string> remove-pass;
+    in property <string> remove-summary;
+    in property <string> remove-error;
+    callback open-misc();
+    callback misc-changed();
+    callback misc-add();
+    callback open-price();
+    callback price-edited();
+    callback price-move(int);
+    callback price-pick(int);
+    callback price-add();
+    callback open-remove();
+    callback remove-toggle(int);
+    callback remove-confirm();
+    callback close-tool();
+
     // ── payment ──
     in property <bool> paying;
     in property <string> pay-total;
@@ -146,6 +185,12 @@ export component TillWindow inherits Window {
             if root.paying {
                 if e.text == Key.Escape { root.pay-cancel(); return accept; }
                 if e.modifiers.control && (e.text == "p" || e.text == "P") && !root.pay-print-locked { root.pay-print = !root.pay-print; return accept; }
+                return reject;
+            }
+            if root.tool != "" {
+                if e.text == Key.Escape { root.close-tool(); return accept; }
+                if root.tool == "price" && e.text == Key.DownArrow { root.price-move(1); return accept; }
+                if root.tool == "price" && e.text == Key.UpArrow { root.price-move(-1); return accept; }
                 return reject;
             }
             if root.ask != "" { if e.text == Key.Escape { root.ask-cancel(); return accept; } return reject; }
@@ -339,6 +384,9 @@ export component TillWindow inherits Window {
                             padding: 10px;
                             spacing: 8px;
                             Side { text: "Clear Cart"; clicked => { root.clear(); } }
+                            Side { text: "✱  Misc Item"; clicked => { root.open-misc(); } }
+                            Side { text: "▦  Price Check"; clicked => { root.open-price(); } }
+                            Side { text: "⊘  Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
                             if root.can-reprint : Side { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
                             Side { text: "End Shift"; clicked => { root.end-shift(); } }
                         }
@@ -374,6 +422,45 @@ export component TillWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.tool == "misc" : MiscBox {
+        desc <=> root.misc-desc;
+        qty <=> root.misc-qty;
+        price <=> root.misc-price;
+        gct <=> root.misc-gct;
+        preview: root.misc-preview;
+        ready: root.misc-ready;
+        error: root.misc-error;
+        changed => { root.misc-changed(); }
+        add => { root.misc-add(); }
+        close => { root.close-tool(); }
+    }
+    if root.tool == "price" : PriceBox {
+        search <=> root.price-search;
+        results: root.price-results;
+        selected: root.price-selected;
+        name: root.price-name;
+        price: root.price-price;
+        gct: root.price-gct;
+        stock: root.price-stock;
+        margin: root.price-margin;
+        message: root.price-message;
+        edited => { root.price-edited(); }
+        pick(i) => { root.price-pick(i); }
+        add => { root.price-add(); }
+        close => { root.close-tool(); }
+    }
+    if root.tool == "remove" : RemoveBox {
+        lines: root.remove-lines;
+        needs-approval: root.remove-needs-approval;
+        user <=> root.remove-user;
+        pass <=> root.remove-pass;
+        summary: root.remove-summary;
+        error: root.remove-error;
+        toggle(i) => { root.remove-toggle(i); }
+        confirm => { root.remove-confirm(); }
+        close => { root.close-tool(); }
     }
 
     if root.paying : Rectangle {

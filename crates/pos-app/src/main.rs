@@ -705,6 +705,42 @@ mod ui_tests {
         assert_eq!(win.get_lines().row_count(), 2);
         assert_eq!(win.get_ask_value().to_string(), "");
 
+        // misc item: a new line, merged when added again, never a stock item
+        let lines = win.get_lines().row_count();
+        for _ in 0..2 {
+            win.invoke_open_misc();
+            win.set_misc_desc("CAKE".into());
+            win.set_misc_price("100".into());
+            win.invoke_misc_changed();
+            assert!(win.get_misc_ready(), "{}", win.get_misc_preview());
+            win.invoke_misc_add();
+        }
+        assert_eq!(win.get_lines().row_count(), lines + 1);
+        assert_eq!(win.get_lines().row_data(lines).unwrap().total.to_string(), "$233.00");
+
+        // price check shows without adding; Add puts it in the cart
+        win.invoke_open_price();
+        win.set_price_search("111".into());
+        win.invoke_price_edited();
+        assert_eq!(win.get_price_price().to_string(), "$3.00", "{}", win.get_price_message());
+        assert!(win.get_price_margin().contains("Cost"));
+        assert_eq!(win.get_lines().row_count(), lines + 1);
+        win.invoke_close_tool();
+
+        // remove items: untick what stays, and it still needs approval
+        win.invoke_open_remove();
+        for i in 0..lines {
+            win.invoke_remove_toggle(i as i32);
+        }
+        win.invoke_remove_confirm();
+        assert_eq!(win.get_tool().to_string(), "remove", "no approval yet");
+        assert_eq!(win.get_lines().row_count(), lines + 1);
+        win.set_remove_user("BOSS".into());
+        win.set_remove_pass("SECRET".into());
+        win.invoke_remove_confirm();
+        assert_eq!((win.get_tool().to_string(), win.get_lines().row_count()), (String::new(), lines));
+        assert_eq!(win.get_remove_pass().to_string(), "");
+
         // checkout: short cash is refused, then the sale is stored and takes stock
         ctx2.config.set("stock_tracking", "1").unwrap();
         let total = win.get_total().to_string();
