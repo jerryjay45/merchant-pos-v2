@@ -3,7 +3,7 @@
 
 use std::{path::Path, sync::Mutex};
 
-use pos_core::{clean_qty, NewSale, SaleStock, SalesRepository, SavedSale, ShiftRepository, StorageError};
+use pos_core::{ShiftTakings, TakingsRepository, clean_qty, NewSale, SaleStock, SalesRepository, SavedSale, ShiftRepository, StorageError};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{configure, storage, ProductsDb, UsersDb};
@@ -111,6 +111,41 @@ impl SalesRepository for SalesDb {
         let created_at: String = tx.query_row("SELECT created_at FROM receipts WHERE id = ?1", [id], |r| r.get(0)).map_err(storage)?;
         tx.commit().map_err(storage)?;
         Ok(SavedSale { number, created_at })
+    }
+}
+
+impl TakingsRepository for SalesDb {
+    fn takings(&self, session_id: i64) -> Result<ShiftTakings, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let cents = |d: f64| (d * 100.0).round() as i64;
+        // a split sale puts its card part on card and the rest on cash
+        let (total_sales, cash_sales) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(total), 0),
+                        COALESCE(SUM(CASE payment_method WHEN 'cash' THEN total WHEN 'split' THEN total - COALESCE(card_amount, 0) ELSE 0 END), 0)
+                 FROM receipts WHERE session_id = ?1 AND status <> 'voided'",
+                [session_id],
+                |r| Ok((cents(r.get(0)?), cents(r.get(1)?))),
+            )
+            .map_err(storage)?;
+        // refunds are written by the Python app: the cash part of those this shift paid
+        let has_refunds = conn.prepare("SELECT paid_session_id FROM refunds LIMIT 0").is_ok();
+        let cash_refunds = if has_refunds {
+            conn.query_row(
+                "SELECT COALESCE(SUM(CASE r.payment_method WHEN 'cash' THEN rf.amount
+                            WHEN 'split' THEN CASE WHEN r.total > 0 THEN rf.amount * (r.total - COALESCE(r.card_amount, 0)) / r.total ELSE 0 END
+                            ELSE 0 END), 0)
+                 FROM refunds rf JOIN receipts r ON r.id = rf.receipt_id
+                 WHERE r.status <> 'voided' AND rf.refund_type IN ('partial', 'full')
+                   AND (rf.paid_session_id = ?1 OR (rf.paid_session_id IS NULL AND r.session_id = ?1))",
+                [session_id],
+                |r| Ok(cents(r.get(0)?)),
+            )
+            .map_err(storage)?
+        } else {
+            0
+        };
+        Ok(ShiftTakings { total_sales, cash_sales, cash_refunds })
     }
 }
 

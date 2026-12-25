@@ -59,6 +59,11 @@ export component TillWindow inherits Window {
     in property <string> ask-error;
     in-out property <string> ask-value;
     in-out property <string> ask-user;
+    in-out property <string> ask-amount;
+    in property <string> ask-ok-text: "OK";
+    in property <string> ask-cancel-text: "Cancel";
+    callback ask-other();
+    callback end-shift();
 
     callback search-enter();
     callback search-edited();
@@ -99,7 +104,11 @@ export component TillWindow inherits Window {
 
     public function focus-search() { search-box.focus-input(); }
 
-    changed ask => { if root.ask == "" { search-box.focus-input(); } }
+    changed ask => {
+        if root.ask == "" { search-box.focus-input(); }
+        // these have no box to type in: take the keyboard away from the search behind
+        if root.ask == "float" || root.ask == "info" { keys-scope.focus(); }
+    }
     init => {
         // light widgets (scroll bars) whatever the desktop theme, like the other windows
         Palette.color-scheme = ColorScheme.light;
@@ -149,6 +158,7 @@ export component TillWindow inherits Window {
                 background: Theme.dark;
                 Text { x: 14px; text: "Cashier  ·  " + root.cashier; color: white; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                 Text { text: root.clock; color: #9a9690; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                Btn { x: parent.width - 220px; y: 6px; width: 100px; height: 32px; text: "End shift"; clicked => { root.end-shift(); } }
                 Btn { x: parent.width - 110px; y: 6px; width: 100px; height: 32px; text: "Logout"; clicked => { root.logout(); } }
             }
             HorizontalLayout {
@@ -385,27 +395,35 @@ export component TillWindow inherits Window {
                 spacing: 10px;
                 Text { text: root.ask-title; font-size: 16px; font-weight: 800; color: Theme.text; wrap: word-wrap; }
                 if root.ask-note != "" : Text { text: root.ask-note; font-size: 13px; color: Theme.label; wrap: word-wrap; }
-                if root.ask == "auth" : Field {
+                if root.ask == "auth" || root.ask == "float-change" || root.ask == "count-confirm" : Field {
                     text <=> root.ask-user;
-                    placeholder: "Supervisor or manager username";
                     force-upper: true;
+                    placeholder: "Supervisor username";
                     init => { self.focus-input(); }
-                    accepted => { pass.focus-input(); }
                 }
-                pass := Field {
-                    visible: root.ask != "confirm";
-                    height: root.ask == "confirm" ? 0px : 40px;
+                if root.ask == "auth" || root.ask == "float-change" || root.ask == "count-confirm" : Field {
                     text <=> root.ask-value;
-                    secret: root.ask == "auth";
-                    placeholder: root.ask == "auth" ? "Password" : "";
-                    init => { if root.ask != "auth" { self.focus-input(); self.select-all(); } }
+                    secret: true;
+                    placeholder: "Password";
+                    accepted => { root.ask-ok(); }
+                }
+                if root.ask == "weigh" || root.ask == "qty" : Field {
+                    text <=> root.ask-value;
+                    init => { self.focus-input(); self.select-all(); }
+                    accepted => { root.ask-ok(); }
+                }
+                if root.ask == "float-change" || root.ask == "count" || root.ask == "count-confirm" : Field {
+                    text <=> root.ask-amount;
+                    placeholder: "Amount";
+                    init => { if root.ask == "count" { self.focus-input(); } }
                     accepted => { root.ask-ok(); }
                 }
                 if root.ask-error != "" : Text { text: root.ask-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 10px;
-                    Btn { text: "Cancel"; clicked => { root.ask-cancel(); } }
-                    Btn { text: "OK"; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
+                    if root.ask != "info" && root.ask != "float" : Btn { text: root.ask-cancel-text; clicked => { root.ask-cancel(); } }
+                    if root.ask == "float" : Btn { text: "Call supervisor"; clicked => { root.ask-other(); } }
+                    Btn { text: root.ask == "float" ? "It matches" : root.ask-ok-text; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
                 }
             }
         }

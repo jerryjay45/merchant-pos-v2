@@ -5,6 +5,7 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use pos_core::CountBy;
 use pos_core::{
     parse_quick_amounts, BusinessDetails, CashDrawer, CashierPermissions, CheckoutAppearance, ConfigRepository, TaxCurrency, THEMES,
 };
@@ -13,12 +14,16 @@ use slint::{ComponentHandle, Weak};
 use crate::{groups::ConfirmSlot, supervisor::Ctx, BusinessState, CheckoutState, DrawerState, PermState, SupervisorWindow, TaxState};
 
 /// What each page showed when it opened or was last saved; None until the page has been opened.
+fn count_by_at(index: i32) -> CountBy {
+    CountBy::ALL.get(index.max(0) as usize).copied().unwrap_or_default()
+}
+
 #[derive(Default)]
 struct Baselines {
     business: Option<BusinessDetails>,
     tax: Option<(f64, String, String)>,
     checkout: Option<(i32, String)>,
-    drawer: Option<(bool, f64, bool)>,
+    drawer: Option<(i32, String)>,
     perms: Option<CashierPermissions>,
 }
 
@@ -237,18 +242,16 @@ impl Env {
     }
 
     // ── Cash Drawer ──
-    fn drawer_now(&self, win: &SupervisorWindow) -> Option<(bool, f64, bool)> {
+    fn drawer_now(&self, win: &SupervisorWindow) -> Option<(i32, String)> {
         let s = win.global::<DrawerState>();
-        let float = CashDrawer::parse_float(&s.get_float()).ok()?;
-        Some((s.get_enabled(), float, s.get_count()))
+        Some((s.get_count_by(), s.get_float().trim().to_string()))
     }
 
     fn load_drawer(&self, win: &SupervisorWindow) {
         match CashDrawer::load(&*self.ctx.config) {
             Ok(d) => {
                 let s = win.global::<DrawerState>();
-                s.set_enabled(d.enabled);
-                s.set_count(d.count);
+                s.set_count_by(CountBy::ALL.iter().position(|c| *c == d.count_by).unwrap_or(0) as i32);
                 s.set_float(format!("{:.2}", d.float).into());
                 self.base.borrow_mut().drawer = self.drawer_now(win);
                 status!(win, DrawerState, true, "");
@@ -263,7 +266,7 @@ impl Env {
             Ok(f) => f,
             Err(msg) => return status!(win, DrawerState, false, msg),
         };
-        let d = CashDrawer { enabled: s.get_enabled(), count: s.get_count(), float };
+        let d = CashDrawer { count_by: count_by_at(s.get_count_by()), float };
         match self.ctx.config.set_many(&d.pairs()) {
             Ok(()) => {
                 s.set_float(format!("{float:.2}").into());

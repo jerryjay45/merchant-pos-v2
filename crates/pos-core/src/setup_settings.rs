@@ -5,6 +5,7 @@
 
 use crate::{
     repo::{ConfigRepository, StorageError},
+    shift::CountBy,
     setup::{clean_lines, rate_to_setting, validate_terminal_id},
 };
 
@@ -170,21 +171,18 @@ impl CheckoutAppearance {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CashDrawer {
-    /// Track the opening float, the counted cash and the variance per session.
-    pub enabled: bool,
-    /// Ask for the counted cash when a session closes.
-    pub count: bool,
-    /// The cash every session starts with, 0 to 1,000,000, two decimals.
+    /// Who counts the drawer when a shift ends.
+    pub count_by: CountBy,
+    /// The cash every session starts with, 0 to 1,000,000, two decimals. 0 = no float.
     pub float: f64,
 }
 
 impl CashDrawer {
     pub fn load(config: &(impl ConfigRepository + ?Sized)) -> Result<Self, StorageError> {
-        Ok(Self {
-            enabled: config.get_bool("cash_drawer_enabled", false)?,
-            count: config.get_bool("cash_drawer_count_enabled", true)?,
-            float: ((config.get_float("cash_drawer_float", 0.0)?).clamp(0.0, 1_000_000.0) * 100.0).round() / 100.0,
-        })
+        // before "counted by" existed, a float only applied with tracking on
+        let off = config.get("cash_drawer_count_by")?.is_none() && config.get("cash_drawer_enabled")?.as_deref() == Some("0");
+        let float = if off { 0.0 } else { config.get_float("cash_drawer_float", 0.0)? };
+        Ok(Self { count_by: CountBy::load(config)?, float: (float.clamp(0.0, 1_000_000.0) * 100.0).round() / 100.0 })
     }
 
     pub fn parse_float(text: &str) -> Result<f64, String> {
@@ -200,12 +198,7 @@ impl CashDrawer {
     }
 
     pub fn pairs(&self) -> Vec<(String, String)> {
-        let flag = |b: bool| if b { "1" } else { "0" }.to_string();
-        vec![
-            ("cash_drawer_enabled".into(), flag(self.enabled)),
-            ("cash_drawer_float".into(), format!("{:.2}", self.float)),
-            ("cash_drawer_count_enabled".into(), flag(self.count)),
-        ]
+        vec![("cash_drawer_count_by".into(), self.count_by.key().into()), ("cash_drawer_float".into(), format!("{:.2}", self.float))]
     }
 }
 
@@ -322,8 +315,8 @@ mod tests {
         assert!(CashDrawer::parse_float("abc").is_err());
         assert!(CashDrawer::parse_float("-1").is_err());
         assert!(CashDrawer::parse_float("1000000.01").is_err());
-        let d = CashDrawer { enabled: true, count: false, float: 75.5 };
-        assert_eq!(d.pairs(), [("cash_drawer_enabled".to_string(), "1".to_string()), ("cash_drawer_float".into(), "75.50".into()), ("cash_drawer_count_enabled".into(), "0".into())]);
+        let d = CashDrawer { count_by: CountBy::Cashier, float: 75.5 };
+        assert_eq!(d.pairs(), [("cash_drawer_count_by".to_string(), "cashier".to_string()), ("cash_drawer_float".into(), "75.50".into())]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::{
+    parse_cash, CountBy, DrawerRepository, ShiftCash, TakingsRepository,
     receipt_format::{format_sale_lines, Biz, Receipt, SaleItem},
     pickup_ticket::{PickupItem, PickupReceipt},
     print_settings::PrintSettings,
@@ -34,6 +35,18 @@ enum Ask {
     Remove(Removal),
     Clear,
     Logout,
+    /// The float to agree before selling.
+    Float(i64),
+    FloatChange(i64),
+    EndShift,
+    /// The cashier's blind count of the closed shift.
+    CashierCount(i64),
+    /// A supervisor confirms or corrects what the cashier counted.
+    ConfirmCount(i64),
+    /// (session, supervisor) counts the drawer.
+    Count(i64, i64),
+    /// The shift is over: OK logs out.
+    Done,
 }
 
 #[derive(Clone, Copy)]
@@ -227,6 +240,9 @@ impl Env {
     }
 
     fn quick_key(&self, win: &TillWindow, slot: usize) {
+        if self.till.borrow().ask.is_some() {
+            return;
+        }
         let Some(id) = self.till.borrow().quick.get(slot).copied().flatten() else { return };
         match self.ctx.products.sell_item(id) {
             Ok(Some(item)) => self.add(win, item),
@@ -247,11 +263,108 @@ impl Env {
         if cfg.get_bool("session_gate", false).unwrap_or(false) {
             return Err("You don't have an active session. Please ask your supervisor to open one.".into());
         }
-        let float = cfg.get_float("cash_drawer_float", 0.0).unwrap_or(0.0);
+        let float = pos_core::setup_settings::CashDrawer::load(&**cfg).map_err(|e| e.to_string())?.float;
         self.ctx.users.start_shift(user, pos_core::to_cents(float)).map_err(|e| e.to_string())
     }
 
+    // ── the shift and its drawer ──
+
+    fn money(&self, cents: i64) -> String {
+        let symbol = self.till.borrow().symbol.clone();
+        if cents < 0 { format!("-{}", format_money(-cents, &symbol)) } else { format_money(cents, &symbol) }
+    }
+
+    /// Asks about an unconfirmed float. True when there is one to agree first.
+    fn check_float(&self, win: &TillWindow, session: i64) -> bool {
+        let Ok(Some(float)) = self.ctx.users.shift_state(session).map(|s| s.unconfirmed_float()) else { return false };
+        let note = format!("{}\n\nIf the drawer holds a different amount, call a supervisor before selling.", self.money(float));
+        self.ask(win, Ask::Float(session), "float", "Count the float in the drawer", &note, "");
+        true
+    }
+
+    /// The signed-in supervisor or manager, from the box's name and password.
+    fn approver(&self, win: &TillWindow) -> Option<User> {
+        let user = pos_core::AuthService::new(self.ctx.users.clone()).and_then(|a| a.login(&win.get_ask_user(), &win.get_ask_value()));
+        win.set_ask_value("".into()); // never leave a password behind
+        match user {
+            Ok(u) if matches!(u.role, Role::Supervisor | Role::Manager) => Some(u),
+            _ => {
+                win.set_ask_error("That isn't a supervisor or manager sign-in.".into());
+                None
+            }
+        }
+    }
+
+    fn end_shift_pressed(&self, win: &TillWindow) {
+        if win.get_paying() || self.till.borrow().ask.is_some() {
+            return;
+        }
+        if self.till.borrow().carts.iter().any(|c| !c.lines.is_empty()) {
+            return win.set_notice("Finish or clear all three carts before ending the shift.".into());
+        }
+        self.close_results(win);
+        self.ask(win, Ask::EndShift, "auth", "End this shift?", "A supervisor or manager must sign in.", "");
+    }
+
+    /// Closes the shift as `by`, then whoever Setup says counts the drawer.
+    fn end_shift(&self, win: &TillWindow, by: &User) -> Result<(), String> {
+        let text = |e: pos_core::StorageError| e.to_string();
+        let user = self.till.borrow().user_id;
+        let Some(session) = self.ctx.users.open_shift(user).map_err(text)? else { return Err("There is no open shift.".into()) };
+        let count_by = CountBy::load(&*self.ctx.config).map_err(text)?;
+        let total = self.ctx.sales.takings(session).map_err(text)?.total_sales;
+        if !self.ctx.users.close_shift(session, total, by.id).map_err(text)? {
+            return Err("This shift was already closed.".into());
+        }
+        let float = self.ctx.users.shift_state(session).map_err(text)?.float;
+        match (float, count_by) {
+            (Some(_), CountBy::Cashier) => {
+                self.ask(win, Ask::CashierCount(session), "count", "Count your drawer", "Enter all the cash in the drawer, float included. It can't be changed after you save it.", "");
+                win.set_ask_ok_text("Save count".into());
+                win.set_ask_cancel_text("Count later".into());
+            }
+            (Some(_), CountBy::Supervisor) => {
+                let expected = self.expected(session)?;
+                let note = format!("Expected in the drawer: {}\nEnter all the cash counted, float included.", self.money(expected));
+                self.ask(win, Ask::Count(session, by.id), "count", "Count the drawer", &note, "");
+                win.set_ask_ok_text("Save count".into());
+                win.set_ask_cancel_text("Count later".into());
+            }
+            _ => self.done(win, "The shift is closed."),
+        }
+        Ok(())
+    }
+
+    fn expected(&self, session: i64) -> Result<i64, String> {
+        let text = |e: pos_core::StorageError| e.to_string();
+        let float = self.ctx.users.shift_state(session).map_err(text)?.float.unwrap_or(0);
+        let t = self.ctx.sales.takings(session).map_err(text)?;
+        let (paid_outs, safe_drops) = self.ctx.users.cash_removed(session).map_err(text)?;
+        Ok(ShiftCash { float, cash_sales: t.cash_sales, cash_refunds: t.cash_refunds, paid_outs, safe_drops }.expected())
+    }
+
+    fn done(&self, win: &TillWindow, note: &str) {
+        self.ask(win, Ask::Done, "info", "End of shift", note, "");
+    }
+
+    /// Saves the count of record and says how it came out.
+    fn record_count(&self, win: &TillWindow, session: i64, counted: i64, by: i64) -> Result<(), String> {
+        self.ctx.users.set_count(session, counted, by).map_err(|e| e.to_string())?;
+        let expected = self.expected(session)?;
+        let difference = match counted - expected {
+            0 => "The drawer balances.".to_string(),
+            d if d < 0 => format!("SHORT by {}", self.money(-d)),
+            d => format!("OVER by {}", self.money(d)),
+        };
+        let note = format!("Expected: {}\nCounted: {}\n{difference}", self.money(expected), self.money(counted));
+        self.done(win, &note);
+        Ok(())
+    }
+
     fn checkout(&self, win: &TillWindow) {
+        if self.till.borrow().ask.is_some() {
+            return;
+        }
         {
             let t = self.till.borrow();
             if t.carts[t.active].lines.is_empty() {
@@ -264,6 +377,9 @@ impl Env {
         };
         self.till.borrow_mut().session = session;
         self.close_results(win);
+        if self.check_float(win, session) {
+            return;
+        }
         let cfg = &self.ctx.config;
         let default = cfg.get_bool("checkout_print_receipt_default", true).unwrap_or(true);
         win.set_pay_print(default);
@@ -466,6 +582,9 @@ impl Env {
         win.set_ask_value(value.into());
         win.set_ask_user("".into());
         win.set_ask_error("".into());
+        win.set_ask_amount("".into());
+        win.set_ask_ok_text("OK".into());
+        win.set_ask_cancel_text("Cancel".into());
         win.set_ask(kind.into());
     }
 
@@ -555,9 +674,84 @@ impl Env {
                 self.close_ask(win);
                 self.remove_now(win, Removal::All);
             }
-            Ask::Logout => return true,
+            Ask::Logout | Ask::Done => return true,
+            Ask::Float(session) => match self.ctx.users.confirm_float(session) {
+                Ok(()) => self.close_ask(win),
+                Err(e) => {
+                    self.till.borrow_mut().ask = Some(ask);
+                    win.set_ask_error(e.to_string().into());
+                }
+            },
+            Ask::FloatChange(session) => {
+                self.till.borrow_mut().ask = Some(ask);
+                match parse_cash(&win.get_ask_amount()) {
+                    Err(e) => win.set_ask_error(e.into()),
+                    Ok(amount) => {
+                        if let Some(by) = self.approver(win) {
+                            match self.ctx.users.set_float(session, amount, by.id) {
+                                Ok(()) => self.close_ask(win),
+                                Err(e) => win.set_ask_error(e.to_string().into()),
+                            }
+                        }
+                    }
+                }
+            }
+            Ask::EndShift => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Some(by) = self.approver(win) {
+                    if let Err(e) = self.end_shift(win, &by) {
+                        win.set_ask_error(e.into());
+                    }
+                }
+            }
+            Ask::CashierCount(session) => {
+                self.till.borrow_mut().ask = Some(ask);
+                let user = self.till.borrow().user_id;
+                let saved = parse_cash(&win.get_ask_amount()).and_then(|c| self.ctx.users.set_cashier_count(session, c, user).map(|()| c).map_err(|e| e.to_string()));
+                match saved {
+                    Ok(counted) => {
+                        self.ask(win, Ask::ConfirmCount(session), "count-confirm", "Confirm the count", "Count saved. A supervisor or manager signs in, and corrects the amount if it is wrong.", "");
+                        win.set_ask_amount(format!("{:.2}", counted as f64 / 100.0).into());
+                        win.set_ask_cancel_text("Confirm later".into());
+                    }
+                    Err(e) => win.set_ask_error(e.into()),
+                }
+            }
+            Ask::ConfirmCount(session) => {
+                self.till.borrow_mut().ask = Some(ask);
+                match parse_cash(&win.get_ask_amount()) {
+                    Err(e) => win.set_ask_error(e.into()),
+                    Ok(counted) => {
+                        if let Some(by) = self.approver(win) {
+                            if let Err(e) = self.record_count(win, session, counted, by.id) {
+                                win.set_ask_error(e.into());
+                            }
+                        }
+                    }
+                }
+            }
+            Ask::Count(session, by) => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Err(e) = parse_cash(&win.get_ask_amount()).and_then(|c| self.record_count(win, session, c, by)) {
+                    win.set_ask_error(e.into());
+                }
+            }
         }
         false
+    }
+
+    /// Cancel, Escape, or the box's second button. Returns true when the till should log out.
+    fn cancel(&self, win: &TillWindow) -> bool {
+        // the shift is already closed by the time these show: leaving them logs out
+        let over = matches!(self.till.borrow().ask, Some(Ask::CashierCount(_) | Ask::ConfirmCount(_) | Ask::Count(..) | Ask::Done));
+        self.close_ask(win);
+        over
+    }
+
+    /// "Call supervisor" on the float box.
+    fn change_float(&self, win: &TillWindow) {
+        let Some(Ask::Float(session)) = self.till.borrow().ask else { return };
+        self.ask(win, Ask::FloatChange(session), "float-change", "Change the float", "A supervisor or manager signs in and enters what is really in the drawer.", "");
     }
 }
 
@@ -617,9 +811,11 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     });
     let printer = Rc::new(PrintService::start(ctx.printers.clone(), on_event));
     let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer };
-    // a shift starts at sign-in, as in Python (checkout checks again)
-    let _ = env.shift();
     env.show(&win);
+    // a shift starts at sign-in, as in Python (checkout checks again)
+    if let Ok(session) = env.shift() {
+        env.check_float(&win, session);
+    }
 
     macro_rules! on {
         ($setter:ident, |$e:ident, $w:ident $(, $a:ident)*| $body:expr) => {{
@@ -642,7 +838,12 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             w.set_qty(fmt_qty(next).into());
         }
     });
-    on!(on_search_enter, |e, w| e.enter(w));
+    // a scanner's Enter does nothing while a box is open (it must not confirm the float)
+    on!(on_search_enter, |e, w| {
+        if e.till.borrow().ask.is_none() {
+            e.enter(w);
+        }
+    });
     on!(on_search_edited, |e, w| {
         e.close_results(w);
         w.set_notice("".into());
@@ -706,9 +907,20 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             }
         }
     });
-    on!(on_ask_cancel, |e, w| e.close_ask(w));
+    on!(on_end_shift, |e, w| e.end_shift_pressed(w));
+    on!(on_ask_other, |e, w| e.change_float(w));
 
     let logout = Rc::new(logout);
+    {
+        let (env, logout) = (env.clone(), logout.clone());
+        win.on_ask_cancel(move || {
+            env.with(|e, w| {
+                if e.cancel(w) {
+                    logout();
+                }
+            })
+        });
+    }
     {
         let (env, logout) = (env.clone(), logout.clone());
         win.on_ask_ok(move || {

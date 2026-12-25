@@ -17,6 +17,7 @@ pub use products::ProductsDb;
 use std::{path::Path, sync::Mutex};
 
 use pos_core::{
+    shift::{DrawerRepository, Shift},
     repo::{Business, BusinessInfo, ConfigRepository, SessionRepository, StorageError, UserRepository},
     user::{Role, User, UserRecord},
 };
@@ -61,6 +62,29 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+CREATE TABLE IF NOT EXISTS session_cash_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL CHECK(kind IN ('float','count')),
+    old_value   REAL    DEFAULT NULL,
+    new_value   REAL    NOT NULL,
+    changed_by  INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+    changed_at  TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    note        TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_cashlog_session ON session_cash_log(session_id);
+CREATE TABLE IF NOT EXISTS session_paid_outs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    amount      REAL    NOT NULL CHECK(amount > 0),
+    reason      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL DEFAULT 'paid_out',
+    recorded_by INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+    recorded_at TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    voided_by   INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+    voided_at   TEXT    DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paidouts_session ON session_paid_outs(session_id);
 ";
 
 pub struct UsersDb {
@@ -94,7 +118,9 @@ impl UsersDb {
             conn.execute("ALTER TABLE users ADD COLUMN deleted_at TEXT DEFAULT NULL", []).map_err(storage)?;
         }
         // the till's shift columns, as the Python app adds them
-        for (column, ddl) in [("cashier_seq", "INTEGER DEFAULT NULL"), ("float_amount", "REAL DEFAULT NULL"), ("float_confirmed_at", "TEXT DEFAULT NULL")] {
+        for (column, ddl) in [("cashier_seq", "INTEGER DEFAULT NULL"), ("float_amount", "REAL DEFAULT NULL"), ("float_confirmed_at", "TEXT DEFAULT NULL"),
+            ("counted_cash", "REAL DEFAULT NULL"), ("counted_by", "INTEGER DEFAULT NULL"), ("counted_at", "TEXT DEFAULT NULL"),
+            ("cashier_count", "REAL DEFAULT NULL"), ("cashier_counted_at", "TEXT DEFAULT NULL")] {
             if conn.prepare(&format!("SELECT {column} FROM sessions LIMIT 0")).is_err() {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
             }
@@ -317,6 +343,103 @@ fn user_error(e: rusqlite::Error) -> StorageError {
         return StorageError("That username is already taken.".to_string());
     }
     storage(e)
+}
+
+fn cents(dollars: f64) -> i64 {
+    (dollars * 100.0).round() as i64
+}
+
+impl DrawerRepository for UsersDb {
+    fn shift_state(&self, session_id: i64) -> Result<Shift, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row("SELECT status, float_amount, float_confirmed_at FROM sessions WHERE id = ?1", [session_id], |r| {
+            Ok(Shift { open: r.get::<_, String>(0)? == "open", float: r.get::<_, Option<f64>>(1)?.map(cents), float_confirmed: r.get::<_, Option<String>>(2)?.is_some() })
+        })
+        .map_err(storage)
+    }
+
+    fn confirm_float(&self, session_id: i64) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.execute("UPDATE sessions SET float_confirmed_at = datetime('now', 'localtime') WHERE id = ?1 AND float_confirmed_at IS NULL", [session_id]).map_err(storage)?;
+        Ok(())
+    }
+
+    fn set_float(&self, session_id: i64, amount: i64, by: i64) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        tx.execute(
+            "INSERT INTO session_cash_log (session_id, kind, old_value, new_value, changed_by)
+             SELECT id, 'float', float_amount, ?2, ?3 FROM sessions WHERE id = ?1 AND status = 'open' AND float_amount IS NOT ?2",
+            params![session_id, amount as f64 / 100.0, by],
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "UPDATE sessions SET float_amount = ?2, float_confirmed_at = datetime('now', 'localtime') WHERE id = ?1 AND status = 'open'",
+            params![session_id, amount as f64 / 100.0],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
+    fn close_shift(&self, session_id: i64, total_sales: i64, by: i64) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let n = conn
+            .execute(
+                "UPDATE sessions SET status = 'closed', closed_at = datetime('now', 'localtime'), total_sales = ?2, closed_by = ?3 WHERE id = ?1 AND status = 'open'",
+                params![session_id, total_sales as f64 / 100.0, by],
+            )
+            .map_err(storage)?;
+        Ok(n > 0)
+    }
+
+    fn set_cashier_count(&self, session_id: i64, amount: i64, cashier: i64) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        let n = tx
+            .execute(
+                "UPDATE sessions SET cashier_count = ?2, cashier_counted_at = datetime('now', 'localtime')
+                 WHERE id = ?1 AND user_id = ?3 AND status = 'closed' AND cashier_count IS NULL AND counted_cash IS NULL",
+                params![session_id, amount as f64 / 100.0, cashier],
+            )
+            .map_err(storage)?;
+        if n == 0 {
+            return Err(StorageError("This shift has already been counted.".into()));
+        }
+        tx.execute(
+            "INSERT INTO session_cash_log (session_id, kind, new_value, changed_by, note) VALUES (?1, 'count', ?2, ?3, 'Cashier''s count')",
+            params![session_id, amount as f64 / 100.0, cashier],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
+    fn set_count(&self, session_id: i64, amount: i64, by: i64) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        tx.execute(
+            "INSERT INTO session_cash_log (session_id, kind, old_value, new_value, changed_by)
+             SELECT id, 'count', counted_cash, ?2, ?3 FROM sessions WHERE id = ?1 AND status = 'closed'",
+            params![session_id, amount as f64 / 100.0, by],
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "UPDATE sessions SET counted_cash = ?2, counted_by = ?3, counted_at = datetime('now', 'localtime') WHERE id = ?1 AND status = 'closed'",
+            params![session_id, amount as f64 / 100.0, by],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
+    fn cash_removed(&self, session_id: i64) -> Result<(i64, i64), StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row(
+            "SELECT COALESCE(SUM(CASE kind WHEN 'paid_out' THEN amount END), 0), COALESCE(SUM(CASE kind WHEN 'safe_drop' THEN amount END), 0)
+             FROM session_paid_outs WHERE session_id = ?1 AND voided_at IS NULL",
+            [session_id],
+            |r| Ok((cents(r.get(0)?), cents(r.get(1)?))),
+        )
+        .map_err(storage)
+    }
 }
 
 impl SessionRepository for UsersDb {
@@ -608,7 +731,7 @@ mod tests {
             )
             .unwrap();
             c.execute("INSERT INTO sessions (user_id, opened_by, closed_by, status, total_sales) VALUES (?1, ?2, ?2, 'closed', 1250.0)", [cashier, sup]).unwrap();
-            c.execute("INSERT INTO session_paid_outs (session_id, amount, recorded_by) VALUES (1, 20.0, ?1)", [sup]).unwrap();
+            c.execute("INSERT INTO session_paid_outs (session_id, amount, reason, recorded_by) VALUES (1, 20.0, 'ice', ?1)", [sup]).unwrap();
         });
         assert_eq!(db.history_of(cashier).unwrap(), ["cashier sessions"]);
         assert_eq!(db.history_of(sup).unwrap(), ["cashier sessions", "paid-outs and safe drops"]);
