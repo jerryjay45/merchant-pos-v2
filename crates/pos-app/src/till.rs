@@ -22,7 +22,7 @@ use pos_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::{supervisor::Ctx, TillKey, TillLine, TillWindow};
+use crate::{supervisor::Ctx, TillKey, TillLine, TillResult, TillWindow};
 
 const CARTS: usize = 3;
 const SHOWN: usize = 30;
@@ -161,10 +161,9 @@ impl Env {
         if item.unit.is_empty() {
             self.put(win, item, qty);
         } else {
-            let price = format!("{} per {}", format_money(item.price_cents, &self.till.borrow().symbol), item.unit);
             let typed = if qty == 1.0 { String::new() } else { fmt_qty(qty) };
-            let title = format!("Weight of {} ({})", item.name, item.unit);
-            self.ask(win, Ask::Weigh(item), "qty", &title, &price, &typed);
+            let (name, unit, price) = (item.name.clone(), item.unit.clone(), item.price_cents);
+            self.weigh(win, Ask::Weigh(item), &name, &unit, price, &typed, "Add (Enter)");
         }
     }
 
@@ -213,16 +212,20 @@ impl Env {
         let over = found.len() > SHOWN;
         found.truncate(SHOWN);
         let symbol = self.till.borrow().symbol.clone();
-        let rows: Vec<SharedString> = found
+        let rows: Vec<TillResult> = found
             .iter()
             .map(|p| {
                 let unit = if p.unit.is_empty() { String::new() } else { format!("/{}", p.unit) };
                 let gct = if p.gct { "GCT" } else { "No GCT" };
-                format!("{}  —  {}{unit}   [{gct}]", p.line_name(), format_money(p.price_cents, &symbol)).into()
+                TillResult {
+                    name: p.name.as_str().into(),
+                    badge: p.pack_label.as_str().into(),
+                    rest: format!("—  {}{unit}   [{gct}]", format_money(p.price_cents, &symbol)).into(),
+                }
             })
             .collect();
         win.set_matches(
-            if over { format!("{SHOWN}+ matches: showing the first {SHOWN}. Keep typing to narrow it down.") } else { format!("{} matches", found.len()) }.into(),
+            if over { format!("{SHOWN}+ matches: showing the first {SHOWN}. Keep typing to narrow it down.") } else { format!("{} matches for \"{text}\"", found.len()) }.into(),
         );
         win.set_results(ModelRc::new(VecModel::from(rows)));
         win.set_result_index(0);
@@ -391,6 +394,7 @@ impl Env {
         win.set_pay_change("".into());
         win.set_pay_error("".into());
         win.set_notice("".into());
+        self.pay_preview(win);
         win.set_paying(true);
     }
 
@@ -406,9 +410,11 @@ impl Env {
         let t = self.till.borrow();
         let total = t.carts[t.active].totals(t.gct_rate, &t.levels, &today()).total;
         let text = match settle(Self::method(win), total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol) {
-            Ok(tender) if Self::method(win) != PayMethod::Card => format!("Change  {}", format_money(tender.change, &t.symbol)),
+            Ok(tender) if Self::method(win) != PayMethod::Card => format_money(tender.change, &t.symbol),
             _ => String::new(),
         };
+        let ready = settle(Self::method(win), total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol).is_ok();
+        win.set_pay_ready(ready);
         win.set_pay_change(text.into());
         win.set_pay_error("".into());
     }
@@ -588,6 +594,48 @@ impl Env {
         win.set_ask(kind.into());
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn weigh(&self, win: &TillWindow, what: Ask, name: &str, unit: &str, price: i64, typed: &str, confirm: &str) {
+        let per = format!("{} per {unit}", format_money(price, &self.till.borrow().symbol));
+        self.ask(win, what, "weigh", name, &per, typed);
+        win.set_ask_unit(unit.into());
+        win.set_ask_ok_text(confirm.into());
+        win.set_ask_cancel_text("Cancel (Esc)".into());
+        self.weigh_preview(win);
+    }
+
+    /// The product the weigh box is for: its unit and price.
+    fn weighing(&self) -> Option<(String, i64, bool)> {
+        let t = self.till.borrow();
+        let item = match t.ask.as_ref()? {
+            Ask::Weigh(item) => item,
+            Ask::Qty(i) => &t.carts[t.active].lines.get(*i)?.item,
+            _ => return None,
+        };
+        Some((item.unit.clone(), item.price_cents, item.gct)).filter(|w| !w.0.is_empty())
+    }
+
+    /// The typed weight in the product's own unit, if it is usable.
+    fn weight(win: &TillWindow, unit: &str) -> Option<f64> {
+        // the upper limit also stops a scanned barcode being taken as a weight
+        let typed = parse_decimal_qty(&win.get_ask_value()).filter(|q| *q > 0.0 && *q <= 999.999)?;
+        Some(pos_core::convert_weight(typed, &win.get_ask_unit(), unit)).filter(|w| *w > 0.0)
+    }
+
+    fn weigh_preview(&self, win: &TillWindow) {
+        let Some((unit, price, gct)) = self.weighing() else { return };
+        let text = match Self::weight(win, &unit) {
+            Some(w) => {
+                let converted = if win.get_ask_unit() == unit.as_str() { String::new() } else { format!("{} {unit}  \u{b7}  ", fmt_qty(w)) };
+                let total = format_money((price as f64 * w).round() as i64, &self.till.borrow().symbol);
+                format!("{converted}Total: {total}{}", if gct { "  + GCT" } else { "" })
+            }
+            None => "Total: \u{2014}".into(),
+        };
+        win.set_ask_total(text.into());
+        win.set_ask_error("".into());
+    }
+
     fn close_ask(&self, win: &TillWindow) {
         self.till.borrow_mut().ask = None;
         win.set_ask_value("".into()); // never leave a password behind
@@ -634,9 +682,19 @@ impl Env {
     /// OK on the box. Returns true when the till should log out.
     fn ok(&self, win: &TillWindow) -> bool {
         let Some(ask) = self.till.borrow_mut().ask.take() else { return false };
+        let weighed = if win.get_ask() == "weigh" {
+            self.till.borrow_mut().ask = Some(ask);
+            let unit = self.weighing().map(|w| w.0).unwrap_or_default();
+            let weight = Self::weight(win, &unit);
+            let Some(ask) = self.till.borrow_mut().ask.take() else { return false };
+            (ask, weight)
+        } else {
+            (ask, None)
+        };
+        let (ask, weighed) = weighed;
         match ask {
             Ask::Weigh(_) | Ask::Qty(_) => {
-                let typed = parse_decimal_qty(&win.get_ask_value()).map(pos_core::clean_qty);
+                let typed = if win.get_ask() == "weigh" { weighed } else { parse_decimal_qty(&win.get_ask_value()).map(pos_core::clean_qty) };
                 let Some(qty) = typed.filter(|q| *q > 0.0 && *q <= 9999.0) else {
                     self.till.borrow_mut().ask = Some(ask);
                     win.set_ask_error("Enter a number above 0, like 2 or 1.5.".into());
@@ -770,6 +828,8 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         })
         .collect();
     win.set_keys(ModelRc::new(VecModel::from(keys)));
+    win.set_gct_label(format!("GCT ({:.2}%)", cfg.get_float("gct_rate", 0.165).unwrap_or(0.165) * 100.0).into());
+    win.set_symbol(symbol.as_str().into());
     win.set_cashier(user.full_name.as_str().into());
     win.set_qty_edit(flag("allow_cart_qty_edit"));
     let quick_cash = pos_core::CheckoutAppearance::load(&**cfg).map(|c| c.quick_amounts).unwrap_or_default();
@@ -874,7 +934,14 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             t.carts[t.active].lines.get(i as usize).map(|l| (l.item.name.clone(), fmt_qty(l.qty)))
         };
         if let Some((name, qty)) = line {
-            e.ask(w, Ask::Qty(i as usize), "qty", &format!("Quantity of {name}"), "", &qty);
+            let weighed = {
+                let t = e.till.borrow();
+                t.carts[t.active].lines.get(i as usize).filter(|l| !l.item.unit.is_empty()).map(|l| (l.item.unit.clone(), l.item.price_cents))
+            };
+            match weighed {
+                Some((unit, price)) => e.weigh(w, Ask::Qty(i as usize), &name, &unit, price, &qty, "Update (Enter)"),
+                None => e.ask(w, Ask::Qty(i as usize), "qty", &format!("Quantity of {name}"), "", &qty),
+            }
         }
     });
     on!(on_remove, |e, w, i| e.removal(w, Removal::Line(i as usize)));
@@ -909,6 +976,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     });
     on!(on_end_shift, |e, w| e.end_shift_pressed(w));
     on!(on_ask_other, |e, w| e.change_float(w));
+    on!(on_ask_value_changed, |e, w| e.weigh_preview(w));
 
     let logout = Rc::new(logout);
     {

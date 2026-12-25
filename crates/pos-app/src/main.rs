@@ -669,7 +669,12 @@ mod ui_tests {
         assert_eq!(win.get_results().row_count(), 0);
 
         scan("333");
-        assert_eq!(win.get_ask().to_string(), "qty");
+        assert_eq!(win.get_ask().to_string(), "weigh");
+        win.set_ask_value("1".into());
+        win.set_ask_unit("kg".into());
+        win.invoke_ask_value_changed();
+        assert!(win.get_ask_total().starts_with("2.205 lb"), "{}", win.get_ask_total());
+        win.set_ask_unit("lb".into());
         win.set_ask_value("2.5".into());
         win.invoke_ask_ok();
         assert_eq!(win.get_lines().row_data(2).unwrap().qty.to_string(), "2.5 lb");
@@ -710,7 +715,7 @@ mod ui_tests {
         assert!(win.get_pay_error().contains("short"));
         win.set_pay_cash("1000".into());
         win.invoke_pay_changed();
-        assert!(win.get_pay_change().contains("Change"));
+        assert!(win.get_pay_change().starts_with('$') && win.get_pay_ready());
         win.invoke_pay_confirm();
         win.invoke_pay_confirm();
         assert!(!win.get_paying() && win.get_lines().row_count() == 0 && win.get_can_reprint(), "{total}");
