@@ -74,6 +74,7 @@ export component Field inherits Rectangle {
     in property <float> ui-scale: 1.0;
     callback accepted();
     callback edited(string);
+    out property <bool> focused: input.has-focus;
     property <bool> revealed: false;
     // Bump this number to move the keyboard focus into the field (works across `if` blocks).
     in property <int> focus-token: 0;

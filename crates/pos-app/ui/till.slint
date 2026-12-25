@@ -39,6 +39,7 @@ export component TillWindow inherits Window {
     in-out property <string> qty: "1";
     in-out property <string> search;
     in property <string> mode;
+    in property <string> clock;
     in property <[string]> results;
     in property <int> result-index: -1;
     in property <string> matches;
@@ -62,6 +63,7 @@ export component TillWindow inherits Window {
     callback search-enter();
     callback search-edited();
     callback move(int);
+    callback qty-step(int);
     callback dismiss();
     callback next-mode();
     callback pick(int);
@@ -95,8 +97,19 @@ export component TillWindow inherits Window {
             if e.text == Key.F7 { root.quick-key(6); return accept; }
             if e.text == Key.F8 { root.quick-key(7); return accept; }
             if e.text == Key.Escape { root.dismiss(); return accept; }
-            if e.text == Key.DownArrow && root.results.length > 0 { root.move(1); return accept; }
-            if e.text == Key.UpArrow && root.results.length > 0 { root.move(-1); return accept; }
+            // as in Python: Up leaves the search (or the first result) for the Qty box, where
+            // the arrows change the number and Enter comes back
+            if e.text == Key.DownArrow {
+                if qty-box.focused { root.qty-step(-1); return accept; }
+                if root.results.length > 0 { root.move(1); return accept; }
+            }
+            if e.text == Key.UpArrow {
+                if qty-box.focused { root.qty-step(1); return accept; }
+                if root.results.length > 0 && root.result-index > 0 { root.move(-1); return accept; }
+                qty-box.focus-input();
+                qty-box.select-all();
+                return accept;
+            }
             reject
         }
 
@@ -106,6 +119,7 @@ export component TillWindow inherits Window {
                 height: 44px;
                 background: Theme.dark;
                 Text { x: 14px; text: "Cashier  ·  " + root.cashier; color: white; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                Text { text: root.clock; color: #9a9690; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
                 Btn { x: parent.width - 110px; y: 6px; width: 100px; height: 32px; text: "Logout"; clicked => { root.logout(); } }
             }
             HorizontalLayout {
@@ -138,7 +152,7 @@ export component TillWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         Text { text: "Qty"; vertical-alignment: center; font-weight: 700; color: Theme.label; }
-                        Field { width: 70px; text <=> root.qty; accepted => { search-box.focus-input(); } }
+                        qty-box := Field { width: 70px; text <=> root.qty; accepted => { search-box.focus-input(); } }
                         search-box := Field {
                             horizontal-stretch: 1;
                             text <=> root.search;

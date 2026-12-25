@@ -641,6 +641,16 @@ mod ui_tests {
         press(slint::platform::Key::F1);
         assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "4", "F1 adds its quick key");
 
+        // Up goes to the Qty box, where the arrows step it
+        assert!(win.get_clock().contains(':'));
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::DownArrow);
+        assert_eq!(win.get_qty().to_string(), "2");
+        win.set_qty("1".into());
+        win.invoke_focus_search();
+
         // every word, any order; Enter adds the highlighted one
         scan("2L COLA");
         assert_eq!(win.get_results().row_count(), 2);

@@ -52,6 +52,11 @@ struct Env {
     till: Rc<RefCell<Till>>,
 }
 
+/// "25 Dec 2026   05:47:09 PM", as the Python top bar shows it.
+fn clock_text() -> String {
+    chrono::Local::now().format("%d %b %Y   %I:%M:%S %p").to_string()
+}
+
 fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
@@ -363,6 +368,21 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             win.$setter(move |$($a),*| env.with(|$e, $w| $body));
         }};
     }
+    win.set_clock(clock_text().into());
+    let timer = slint::Timer::default();
+    let weak = win.as_weak();
+    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_clock(clock_text().into());
+        }
+    });
+    on!(on_qty_step, |_e, w, step| {
+        // stays above 0: from 1 the Down arrow does nothing
+        let next = pos_core::clean_qty(Env::qty(w) + f64::from(step));
+        if next > 0.0 && next <= 9999.0 {
+            w.set_qty(fmt_qty(next).into());
+        }
+    });
     on!(on_search_enter, |e, w| e.enter(w));
     on!(on_search_edited, |e, w| {
         e.close_results(w);
@@ -423,6 +443,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         });
     }
     win.on_logout(move || {
+        let _running = &timer;
         env.with(|e, w| {
             // carts aren't stored: say so before they are lost
             if e.till.borrow().carts.iter().all(|c| c.lines.is_empty()) {
