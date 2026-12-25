@@ -86,7 +86,18 @@ export component TillWindow inherits Window {
     in-out property <string> ask-unit;
     in property <string> ask-total;
     callback ask-value-changed();
-    callback end-shift();
+    callback open-drawer();
+    callback supervisor();
+    callback menu-choose(int);
+    callback menu-close();
+    in property <string> menu-status;
+    in property <bool> menu-open-shift;
+    in property <bool> menu-has-float;
+    in property <bool> menu-can-end;
+    in-out property <string> ask-reason;
+    in property <string> ask-reason-hint;
+    /// the Supervisor menu or one of its boxes is up
+    out property <bool> in-menu: root.ask == "menu" || root.ask == "cash";
 
     callback search-enter();
     callback search-edited();
@@ -169,7 +180,7 @@ export component TillWindow inherits Window {
     changed ask => {
         if root.ask == "" { search-box.focus-input(); }
         // these have no box to type in: take the keyboard away from the search behind
-        if root.ask == "float" || root.ask == "info" { keys-scope.focus(); }
+        if root.ask == "float" || root.ask == "info" || root.ask == "menu" { keys-scope.focus(); }
     }
     init => {
         // light widgets (scroll bars) whatever the desktop theme, like the other windows
@@ -387,8 +398,9 @@ export component TillWindow inherits Window {
                             Side { text: "✱  Misc Item"; clicked => { root.open-misc(); } }
                             Side { text: "▦  Price Check"; clicked => { root.open-price(); } }
                             Side { text: "⊘  Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
+                            Side { text: "Open Drawer"; clicked => { root.open-drawer(); } }
+                            Side { text: "Supervisor"; clicked => { root.supervisor(); } }
                             if root.can-reprint : Side { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
-                            Side { text: "End Shift"; clicked => { root.end-shift(); } }
                         }
                         if root.last-change != "" : VerticalLayout {
                             padding: 8px;
@@ -583,6 +595,19 @@ export component TillWindow inherits Window {
                 spacing: 10px;
                 Text { text: root.ask-title; font-size: 16px; font-weight: 800; color: Theme.text; wrap: word-wrap; }
                 if root.ask-note != "" : Text { text: root.ask-note; font-size: 13px; color: Theme.label; wrap: word-wrap; }
+                if root.ask == "menu" : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: root.menu-status; font-size: 12px; color: Theme.label; wrap: word-wrap; }
+                    for item[i] in ["Paid-out…", "Safe drop…", "Change float…", "Print X-report", "End of shift…"] : Btn {
+                        property <bool> usable: i <= 1 ? root.menu-open-shift && root.menu-has-float : i == 4 ? root.menu-can-end : root.menu-open-shift;
+                        height: 42px;
+                        text: item;
+                        fill: Theme.warm-white;
+                        line: Theme.border;
+                        ink: self.usable ? Theme.text : #a8a69e;
+                        clicked => { if self.usable { root.menu-choose(i); } }
+                    }
+                }
                 if root.ask == "weigh" : HorizontalLayout {
                     spacing: 8px;
                     Field {
@@ -623,18 +648,22 @@ export component TillWindow inherits Window {
                     init => { self.focus-input(); self.select-all(); }
                     accepted => { root.ask-ok(); }
                 }
-                if root.ask == "float-change" || root.ask == "count" || root.ask == "count-confirm" : Field {
+                if root.ask == "float-change" || root.ask == "count" || root.ask == "count-confirm" || root.ask == "cash" : Field {
                     text <=> root.ask-amount;
                     placeholder: "Amount";
-                    init => { if root.ask == "count" { self.focus-input(); } }
-                    accepted => { root.ask-ok(); }
+                    init => { if root.ask == "count" || root.ask == "cash" { self.focus-input(); self.select-all(); } }
+                    accepted => { if root.ask != "cash" { root.ask-ok(); } }
+                }
+                if root.ask == "cash" && root.ask-reason-hint != "" : Field {
+                    text <=> root.ask-reason;
+                    placeholder: root.ask-reason-hint;
                 }
                 if root.ask-error != "" : Text { text: root.ask-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 10px;
-                    if root.ask != "info" && root.ask != "float" : Btn { text: root.ask-cancel-text; clicked => { root.ask-cancel(); } }
+                    if root.ask != "info" && root.ask != "float" && root.ask != "menu" : Btn { text: root.ask-cancel-text; clicked => { root.ask-cancel(); } }
                     if root.ask == "float" : Btn { text: "Call supervisor"; clicked => { root.ask-other(); } }
-                    Btn { text: root.ask == "float" ? "It matches" : root.ask-ok-text; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
+                    Btn { text: root.ask == "float" ? "It matches" : root.ask == "menu" ? "Done" : root.ask-ok-text; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
                 }
             }
         }

@@ -1918,16 +1918,61 @@ mod ui_tests {
 
         win.set_search("111".into());
         win.invoke_search_enter();
-        win.invoke_end_shift();
-        assert_eq!(win.get_ask().to_string(), "", "not with goods in a cart");
+        // signed in once, the menu will not end a shift with goods in a cart
+        let sign_in = || {
+            win.set_ask_user("BOSS".into());
+            win.set_ask_value("SECRET".into());
+            win.invoke_ask_ok();
+        };
+        win.invoke_supervisor();
+        sign_in();
+        assert_eq!(win.get_ask().to_string(), "menu", "{}", win.get_ask_error());
+        assert!(!win.get_menu_can_end() && win.get_menu_has_float() && win.get_menu_status().contains("Carts still have items"));
+        win.invoke_ask_ok();
+        assert_eq!(win.get_ask().to_string(), "");
         win.invoke_checkout();
         win.set_pay_cash("10".into());
         win.invoke_pay_confirm();
         assert!(!win.get_paying(), "{}", win.get_pay_error());
 
-        win.invoke_end_shift();
-        win.set_ask_user("BOSS".into());
-        win.set_ask_value("SECRET".into());
+
+        // open the drawer with no sale
+        let before = paper.mock.jobs().len();
+        win.invoke_open_drawer();
+        sign_in();
+        pump();
+        assert_eq!(win.get_ask().to_string(), "", "{}", win.get_ask_error());
+        assert_eq!(paper.mock.jobs().len(), before + 1);
+        assert_eq!(users.session_record(session).unwrap().drawer_opens, 1);
+
+        // paid-out needs a reason; a safe drop does not
+        win.invoke_supervisor();
+        sign_in();
+        win.invoke_menu_choose(0);
+        win.set_ask_amount("20".into());
+        win.invoke_ask_ok();
+        assert!(win.get_ask_error().contains("reason"), "{}", win.get_ask_error());
+        win.set_ask_reason("ICE".into());
+        win.invoke_ask_ok();
+        assert!(win.get_menu_status().contains("Paid-out of $20.00"), "{}", win.get_menu_status());
+        win.invoke_menu_choose(1);
+        win.invoke_ask_cancel();
+        assert_eq!(win.get_ask().to_string(), "menu", "cancel goes back to the menu");
+        win.invoke_menu_choose(1);
+        win.set_ask_amount("100".into());
+        win.invoke_ask_ok();
+        assert_eq!(users.cash_removed(session).unwrap(), (2_000, 10_000));
+
+        // the X-report while the cashier is still to count says nothing about the drawer
+        let before = paper.mock.jobs().len();
+        win.invoke_menu_choose(3);
+        pump();
+        assert!(win.get_menu_status().contains("sent"), "{}", win.get_menu_status());
+        let slip = String::from_utf8_lossy(&paper.mock.jobs()[before].1).into_owned();
+        assert!(slip.contains("X-REPORT") || slip.contains("X REPORT"), "{slip}");
+        assert!(slip.contains("SALES TOTALS") && slip.contains("3.49") && !slip.contains("333.49"), "{slip}");
+
+        win.invoke_menu_choose(4);
         win.invoke_ask_ok();
         // blind: the cashier sees nothing about what should be there
         assert_eq!((win.get_ask().to_string(), win.get_ask_amount().to_string()), ("count".to_string(), String::new()));
@@ -1943,7 +1988,7 @@ mod ui_tests {
         win.invoke_ask_ok();
         // 450 float + 3.49 cash sale (3.00 and GCT)
         let note = win.get_ask_note().to_string();
-        assert!(note.contains("Expected: $453.49") && note.contains("SHORT by $3.49"), "{note}");
+        assert!(note.contains("Expected: $333.49") && note.contains("OVER by $116.51"), "{note}");
         assert!(!out.get());
         win.invoke_ask_ok();
         assert!(out.get(), "OK logs out");

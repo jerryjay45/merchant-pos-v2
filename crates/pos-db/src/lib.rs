@@ -10,6 +10,7 @@ mod item_groups;
 mod products;
 mod stock;
 mod till;
+pub mod report;
 mod sales;
 pub use sales::SalesDb;
 pub use products::ProductsDb;
@@ -85,6 +86,14 @@ CREATE TABLE IF NOT EXISTS session_paid_outs (
     voided_at   TEXT    DEFAULT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_paidouts_session ON session_paid_outs(session_id);
+CREATE TABLE IF NOT EXISTS drawer_opens (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id    INTEGER DEFAULT NULL REFERENCES sessions(id) ON DELETE SET NULL,
+    user_id       INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+    authorised_by INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+    opened_at     TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_drawer_opens_session ON drawer_opens(session_id);
 ";
 
 pub struct UsersDb {

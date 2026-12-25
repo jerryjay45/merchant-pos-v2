@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS idx_items_receipt    ON receipt_items(receipt_id);
 ";
 
 pub struct SalesDb {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
     /// The first Python tables want a product on every line: a misc item is stored as 0 there.
     product_required: bool,
 }

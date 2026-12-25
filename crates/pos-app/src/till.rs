@@ -26,6 +26,8 @@ use crate::{supervisor::Ctx, TillKey, TillLine, TillResult, TillWindow};
 
 mod tools;
 
+mod menu;
+
 const CARTS: usize = 3;
 const SHOWN: usize = 30;
 
@@ -40,7 +42,12 @@ enum Ask {
     /// The float to agree before selling.
     Float(i64),
     FloatChange(i64),
-    EndShift,
+    OpenDrawer,
+    /// Signing in to the Supervisor menu.
+    Supervisor,
+    Menu,
+    Cash(menu::CashKind),
+    ConfirmEnd,
     /// The cashier's blind count of the closed shift.
     CashierCount(i64),
     /// A supervisor confirms or corrects what the cashier counted.
@@ -65,6 +72,8 @@ struct Till {
     selected: Option<usize>,
     quick: Vec<Option<i64>>,
     ask: Option<Ask>,
+    /// Who signed in to the Supervisor menu.
+    boss: Option<User>,
     gct_rate: f64,
     levels: Vec<DiscountLevel>,
     symbol: String,
@@ -86,6 +95,8 @@ struct Env {
     ctx: Arc<Ctx>,
     till: Rc<RefCell<Till>>,
     printer: Rc<PrintService>,
+    /// Closes an untouched Supervisor menu.
+    idle: Rc<slint::Timer>,
 }
 
 /// "25 Dec 2026   05:47:09 PM", as the Python top bar shows it.
@@ -301,17 +312,6 @@ impl Env {
                 None
             }
         }
-    }
-
-    fn end_shift_pressed(&self, win: &TillWindow) {
-        if win.get_paying() || self.till.borrow().ask.is_some() {
-            return;
-        }
-        if self.till.borrow().carts.iter().any(|c| !c.lines.is_empty()) {
-            return win.set_notice("Finish or clear all three carts before ending the shift.".into());
-        }
-        self.close_results(win);
-        self.ask(win, Ask::EndShift, "auth", "End this shift?", "A supervisor or manager must sign in.", "");
     }
 
     /// Closes the shift as `by`, then whoever Setup says counts the drawer.
@@ -762,12 +762,37 @@ impl Env {
                     }
                 }
             }
-            Ask::EndShift => {
+            Ask::OpenDrawer => {
                 self.till.borrow_mut().ask = Some(ask);
                 if let Some(by) = self.approver(win) {
-                    if let Err(e) = self.end_shift(win, &by) {
-                        win.set_ask_error(e.into());
+                    self.open_drawer(win, &by);
+                }
+            }
+            Ask::Supervisor => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Some(by) = self.approver(win) {
+                    self.till.borrow_mut().boss = Some(by);
+                    self.show_menu(win, None);
+                }
+            }
+            Ask::Menu => self.menu_close(win),
+            Ask::Cash(kind) => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Err(e) = self.save_cash(win, kind) {
+                    win.set_ask_error(e.into());
+                }
+            }
+            Ask::ConfirmEnd => {
+                self.till.borrow_mut().ask = Some(ask);
+                let by = self.till.borrow_mut().boss.take();
+                self.idle.stop();
+                match by {
+                    Some(by) => {
+                        if let Err(e) = self.end_shift(win, &by) {
+                            win.set_ask_error(e.into());
+                        }
                     }
+                    None => self.close_ask(win),
                 }
             }
             Ask::CashierCount(session) => {
@@ -809,6 +834,15 @@ impl Env {
     /// Cancel, Escape, or the box's second button. Returns true when the till should log out.
     fn cancel(&self, win: &TillWindow) -> bool {
         // the shift is already closed by the time these show: leaving them logs out
+        // a box opened from the Supervisor menu goes back to it
+        if matches!(self.till.borrow().ask, Some(Ask::Cash(_) | Ask::ConfirmEnd)) {
+            self.show_menu(win, None);
+            return false;
+        }
+        if matches!(self.till.borrow().ask, Some(Ask::Menu)) {
+            self.menu_close(win);
+            return false;
+        }
         let over = matches!(self.till.borrow().ask, Some(Ask::CashierCount(_) | Ask::ConfirmCount(_) | Ask::Count(..) | Ask::Done));
         self.close_ask(win);
         over
@@ -859,6 +893,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         selected: None,
         quick,
         ask: None,
+        boss: None,
         gct_rate: cfg.get_float("gct_rate", 0.165).unwrap_or(0.165),
         levels: ctx.products.discount_levels().unwrap_or_default(),
         symbol,
@@ -880,7 +915,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         });
     });
     let printer = Rc::new(PrintService::start(ctx.printers.clone(), on_event));
-    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer };
+    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer, idle: Rc::default() };
     env.show(&win);
     // a shift starts at sign-in, as in Python (checkout checks again)
     if let Ok(session) = env.shift() {
@@ -984,7 +1019,10 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             }
         }
     });
-    on!(on_end_shift, |e, w| e.end_shift_pressed(w));
+    on!(on_open_drawer, |e, w| e.open_drawer_pressed(w));
+    on!(on_supervisor, |e, w| e.supervisor_pressed(w));
+    on!(on_menu_choose, |e, w, what| e.menu_choose(w, what));
+    on!(on_menu_close, |e, w| e.menu_close(w));
     on!(on_ask_other, |e, w| e.change_float(w));
     on!(on_ask_value_changed, |e, w| e.weigh_preview(w));
     on!(on_open_misc, |e, w| e.open_misc(w));
