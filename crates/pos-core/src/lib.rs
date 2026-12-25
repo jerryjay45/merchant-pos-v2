@@ -3,6 +3,8 @@
 
 pub mod cart;
 pub use cart::{clean_scan, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
+pub mod sale;
+pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};
 pub mod calibration;
 pub mod logo;
 pub mod setup_io;

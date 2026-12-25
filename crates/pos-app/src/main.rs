@@ -222,7 +222,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
     let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
     let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
+    let sales = Arc::new(pos_db::SalesDb::open(dir.join("checkout.db"))?);
+    let receipts = dir.parent().map(|d| d.join("receipts"));
+    let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("add-user") {
@@ -399,6 +401,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
@@ -581,12 +585,16 @@ mod ui_tests {
     }
 
     fn the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing() {
+        use pos_core::{SalesRepository, StockRepository};
         init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
         let ctx = Arc::new(supervisor::Ctx {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
-            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
         });
         ctx.products.save(None, &pw("111", "COLA 2L", 100, 300), None, 0.1).unwrap();
         ctx.products.save(None, &pw("222", "COLA CHERRY 2L", 100, 400), None, 0.1).unwrap();
@@ -610,6 +618,7 @@ mod ui_tests {
             ctx.users.add_user("Boss", "boss", &hash, Role::Manager, true).unwrap();
             ctx.users.add_user("Till", "till", &hash, Role::Cashier, true).unwrap();
         }
+        let ctx2 = ctx.clone();
         let win = crate::till::open(&user, ctx, || {}).unwrap();
         let scan = |text: &str| {
             win.set_search(text.into());
@@ -690,6 +699,50 @@ mod ui_tests {
         win.invoke_ask_ok();
         assert_eq!(win.get_lines().row_count(), 2);
         assert_eq!(win.get_ask_value().to_string(), "");
+
+        // checkout: short cash is refused, then the sale is stored and takes stock
+        ctx2.config.set("stock_tracking", "1").unwrap();
+        let total = win.get_total().to_string();
+        win.invoke_checkout();
+        assert!(win.get_paying(), "{}", win.get_notice());
+        win.set_pay_cash("1".into());
+        win.invoke_pay_confirm();
+        assert!(win.get_pay_error().contains("short"));
+        win.set_pay_cash("1000".into());
+        win.invoke_pay_changed();
+        assert!(win.get_pay_change().contains("Change"));
+        win.invoke_pay_confirm();
+        win.invoke_pay_confirm();
+        assert!(!win.get_paying() && win.get_lines().row_count() == 0 && win.get_can_reprint(), "{total}");
+        assert_eq!(win.get_notice().to_string(), "");
+        for _ in 0..100 {
+            if !paper.mock.jobs().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
+        assert!(printed.contains("T01-0001") && printed.contains("FLOUR"), "{printed}");
+        // the next number shows only one sale was stored by the two confirms
+        let next = ctx2.sales.save_sale(&empty_sale(), "T01").unwrap();
+        assert_eq!(next.number, "T01-0002");
+        // 2.5 lb of flour came off stock
+        assert_eq!(ctx2.products.stock_of(3).unwrap().unwrap().stock, -2.5);
+    }
+
+    fn empty_sale() -> pos_core::NewSale {
+        pos_core::NewSale {
+            user_id: 1,
+            session_id: 1,
+            lines: Vec::new(),
+            subtotal: 0,
+            gct: 0,
+            discount: 0,
+            total: 0,
+            method: pos_core::PayMethod::Card,
+            tender: pos_core::Tender { cash: None, card: Some(0), change: 0 },
+            gct_rate: 0.165,
+        }
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -814,6 +867,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
@@ -878,6 +933,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         ctx.config.set("stock_tracking", "1").unwrap();
@@ -933,6 +990,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
@@ -1199,6 +1258,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let out = Arc::new(AtomicBool::new(false));
@@ -1494,6 +1555,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(fake.clone()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };

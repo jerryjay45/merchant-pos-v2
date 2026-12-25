@@ -4,6 +4,18 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::{
+    receipt_format::{format_sale_lines, Biz, Receipt, SaleItem},
+    pickup_ticket::{PickupItem, PickupReceipt},
+    print_settings::PrintSettings,
+    settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, ShiftRepository,
+};
+use pos_print::{
+    logo::Logo,
+    manager::{drawer_only_job, finish, load_pickup_settings, pickup_job, receipt_job},
+    PrintEvent, PrintService,
+};
+
+use pos_core::{
     clean_scan, fmt_qty, format_money, parse_decimal_qty, Cart, ConfigRepository, DiscountLevel, ProductRepository,
     QuickKeyRepository, Role, SearchMode, SellItem, TillRepository, User,
 };
@@ -43,6 +55,11 @@ struct Till {
     symbol: String,
     remove_auth: bool,
     low_stock: Option<f64>,
+    user_id: i64,
+    cashier: String,
+    session: i64,
+    quick_cash: Vec<f64>,
+    last_receipt: Option<Receipt>,
 }
 
 #[derive(Clone)]
@@ -50,6 +67,7 @@ struct Env {
     win: slint::Weak<TillWindow>,
     ctx: Arc<Ctx>,
     till: Rc<RefCell<Till>>,
+    printer: Rc<PrintService>,
 }
 
 /// "25 Dec 2026   05:47:09 PM", as the Python top bar shows it.
@@ -217,11 +235,226 @@ impl Env {
         }
     }
 
-    fn checkout(&self, win: &TillWindow) {
-        let t = self.till.borrow();
-        if !t.carts[t.active].lines.is_empty() {
-            win.set_notice("Payment isn't built yet: it is the next piece.".into());
+    // ── payment ──
+
+    /// The open shift, or a new one unless the shop wants a supervisor to open them.
+    fn shift(&self) -> Result<i64, String> {
+        let user = self.till.borrow().user_id;
+        let cfg = &self.ctx.config;
+        if let Some(id) = self.ctx.users.open_shift(user).map_err(|e| e.to_string())? {
+            return Ok(id);
         }
+        if cfg.get_bool("session_gate", false).unwrap_or(false) {
+            return Err("You don't have an active session. Please ask your supervisor to open one.".into());
+        }
+        let float = cfg.get_float("cash_drawer_float", 0.0).unwrap_or(0.0);
+        self.ctx.users.start_shift(user, pos_core::to_cents(float)).map_err(|e| e.to_string())
+    }
+
+    fn checkout(&self, win: &TillWindow) {
+        {
+            let t = self.till.borrow();
+            if t.carts[t.active].lines.is_empty() {
+                return;
+            }
+        }
+        let session = match self.shift() {
+            Ok(id) => id,
+            Err(e) => return win.set_notice(e.into()),
+        };
+        self.till.borrow_mut().session = session;
+        self.close_results(win);
+        let cfg = &self.ctx.config;
+        let default = cfg.get_bool("checkout_print_receipt_default", true).unwrap_or(true);
+        win.set_pay_print(default);
+        win.set_pay_print_locked(!cfg.get_bool("cashier_can_skip_receipt", true).unwrap_or(true));
+        win.set_pay_total(win.get_total());
+        win.set_pay_method(0);
+        win.set_pay_cash("".into());
+        win.set_pay_card("".into());
+        win.set_pay_change("".into());
+        win.set_pay_error("".into());
+        win.set_notice("".into());
+        win.set_paying(true);
+    }
+
+    fn method(win: &TillWindow) -> PayMethod {
+        match win.get_pay_method() {
+            1 => PayMethod::Card,
+            2 => PayMethod::Split,
+            _ => PayMethod::Cash,
+        }
+    }
+
+    fn pay_preview(&self, win: &TillWindow) {
+        let t = self.till.borrow();
+        let total = t.carts[t.active].totals(t.gct_rate, &t.levels, &today()).total;
+        let text = match settle(Self::method(win), total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol) {
+            Ok(tender) if Self::method(win) != PayMethod::Card => format!("Change  {}", format_money(tender.change, &t.symbol)),
+            _ => String::new(),
+        };
+        win.set_pay_change(text.into());
+        win.set_pay_error("".into());
+    }
+
+    fn pay_confirm(&self, win: &TillWindow) {
+        if !win.get_paying() {
+            return; // a second Enter must not sell twice
+        }
+        let today = today();
+        let (sale, symbol) = {
+            let t = self.till.borrow();
+            let cart = &t.carts[t.active];
+            let sum = cart.totals(t.gct_rate, &t.levels, &today);
+            let method = Self::method(win);
+            let tender = match settle(method, sum.total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol) {
+                Ok(x) => x,
+                Err(e) => return win.set_pay_error(e.into()),
+            };
+            let lines = cart
+                .lines
+                .iter()
+                .map(|l| {
+                    let a = l.amounts(t.gct_rate, &t.levels, &today);
+                    SaleLine {
+                        product_id: l.item.id,
+                        barcode: l.item.barcode.clone(),
+                        name: l.item.line_name(),
+                        qty: l.qty,
+                        unit: Some(l.item.unit.clone()).filter(|u| !u.is_empty()),
+                        unit_price: l.item.price_cents,
+                        discount: a.discount,
+                        gct: a.gct,
+                        total: a.total,
+                    }
+                })
+                .collect();
+            let sale = NewSale {
+                user_id: t.user_id,
+                session_id: t.session,
+                lines,
+                subtotal: sum.subtotal,
+                gct: sum.gct,
+                discount: sum.discount,
+                total: sum.total,
+                method,
+                tender,
+                gct_rate: t.gct_rate,
+            };
+            (sale, t.symbol.clone())
+        };
+        let terminal = self.ctx.config.get("terminal_id").ok().flatten().unwrap_or_default();
+        let saved = match self.ctx.sales.save_sale(&sale, &terminal) {
+            Ok(s) => s,
+            Err(e) => return win.set_pay_error(format!("The sale was NOT saved: {e}. Please try again.").into()),
+        };
+        // The sale is recorded from here on. Nothing below may ask the cashier to try again.
+        let mut problems = Vec::new();
+        if self.ctx.users.add_shift_sales(sale.session_id, sale.total).is_err() {
+            problems.push("the session's running total was not updated");
+        }
+        if self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false) {
+            let sold: Vec<(i64, f64)> = sale.lines.iter().map(|l| (l.product_id, l.qty)).collect();
+            if self.ctx.products.take_sold(&sold).is_err() {
+                problems.push("stock levels were not updated");
+            }
+        }
+        let dollars = |c: i64| c as f64 / 100.0;
+        let receipt = Receipt {
+            gct_rate: Some(sale.gct_rate),
+            receipt_number: saved.number.clone(),
+            created_at: saved.created_at.clone(),
+            payment_method: sale.method.key().into(),
+            cashier_name: Some(self.till.borrow().cashier.clone()),
+            items: sale
+                .lines
+                .iter()
+                .map(|l| SaleItem {
+                    product_name: l.name.clone(),
+                    quantity: l.qty,
+                    unit_price: dollars(l.unit_price),
+                    gct_amount: dollars(l.gct),
+                    line_total: dollars(l.total),
+                    discount_amount: dollars(l.discount),
+                    unit: l.unit.clone(),
+                })
+                .collect(),
+            subtotal: dollars(sale.subtotal),
+            gct_amount: dollars(sale.gct),
+            discount_amount: dollars(sale.discount),
+            total: dollars(sale.total),
+            cash_tendered: dollars(sale.tender.cash.unwrap_or(0)),
+            change_given: dollars(sale.tender.change),
+            card_amount: dollars(sale.tender.card.unwrap_or(0)),
+            status: "completed".into(),
+        };
+        if self.print(&receipt, win.get_pay_print(), true).is_err() {
+            problems.push("the receipt could not be prepared");
+        }
+        {
+            let mut t = self.till.borrow_mut();
+            let active = t.active;
+            t.carts[active] = Cart::default();
+            t.last_receipt = Some(receipt);
+        }
+        win.set_paying(false);
+        win.set_can_reprint(true);
+        win.set_last_change(format_money(sale.tender.change, &symbol).into());
+        if !problems.is_empty() {
+            win.set_notice(
+                format!("Receipt {} WAS saved: do NOT charge again. But {}. Please tell a supervisor.", saved.number, problems.join(" and "))
+                    .into(),
+            );
+        }
+        self.show(win);
+    }
+
+    /// Queues the paper. `sale`: a new sale also saves a text copy, opens the drawer for cash
+    /// and prints the pickup ticket; a reprint only prints the receipt.
+    fn print(&self, r: &Receipt, paper: bool, sale: bool) -> Result<(), String> {
+        let cfg = &*self.ctx.config;
+        let s = PrintSettings::load(cfg).map_err(|e| e.to_string())?;
+        let b = cfg.business_details().map_err(|e| e.to_string())?;
+        let biz = Biz {
+            name: b.name,
+            subtitle: b.subtitle,
+            address: b.address,
+            phone: b.phone,
+            tax_id: b.tax_id,
+            receipt_footer: Some(b.receipt_footer).filter(|f| !f.is_empty()),
+        };
+        let currency = self.till.borrow().symbol.clone();
+        let prepared = finish(&format_sale_lines(r, &biz, &currency, s.layout.width() as usize, &s.layout), &s);
+        let cash = sale && r.payment_method != "card";
+        let drawer = s.drawer_if_enabled(cash && s.drawer_on_cash_sale);
+        if paper {
+            let mut job = receipt_job(&prepared, &s, drawer, None);
+            job.logo = Logo::load(cfg).print_bytes();
+            self.printer.submit(job);
+        } else if drawer.is_some() {
+            self.printer.submit(drawer_only_job(&s));
+        }
+        if !sale {
+            return Ok(());
+        }
+        if let Some(dir) = &self.ctx.receipts {
+            let file = format!("receipt_{}_{}.txt", pos_print::safe_num(&r.receipt_number), chrono::Local::now().format("%Y%m%d_%H%M%S"));
+            let who = pos_print::safe_folder_name(r.cashier_name.as_deref().unwrap_or(""));
+            if let Err(e) = pos_print::save_text_copy(dir, &[&who, "transactions"], &file, &prepared.text) {
+                eprintln!("Could not save the receipt copy: {e}");
+            }
+        }
+        let pickup = load_pickup_settings(cfg).map_err(|e| e.to_string())?;
+        let ticket = PickupReceipt {
+            receipt_number: r.receipt_number.clone(),
+            created_at: r.created_at.clone(),
+            cashier_name: r.cashier_name.clone(),
+            items: r.items.iter().map(|i| PickupItem { product_name: i.product_name.clone(), quantity: i.quantity, unit: i.unit.clone(), note: None }).collect(),
+        };
+        if let Some((_, job)) = pickup_job(&ticket, &pickup, &s, false) {
+            self.printer.submit(job);
+        }
+        Ok(())
     }
 
     // ── the box on top ──
@@ -345,7 +578,16 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     win.set_keys(ModelRc::new(VecModel::from(keys)));
     win.set_cashier(user.full_name.as_str().into());
     win.set_qty_edit(flag("allow_cart_qty_edit"));
+    let quick_cash = pos_core::CheckoutAppearance::load(&**cfg).map(|c| c.quick_amounts).unwrap_or_default();
+    let quick_cash: Vec<f64> = quick_cash.into_iter().take(4).collect();
+    let labels: Vec<SharedString> = quick_cash.iter().map(|a| format_money(pos_core::to_cents(*a), &symbol).into()).collect();
+    win.set_quick_amounts(ModelRc::new(VecModel::from(labels)));
     let till = Till {
+        user_id: user.id,
+        cashier: user.full_name.clone(),
+        session: 0,
+        quick_cash,
+        last_receipt: None,
         carts: Default::default(),
         active: 0,
         mode: SearchMode::default(),
@@ -359,7 +601,24 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         remove_auth: flag("require_remove_auth"),
         low_stock: flag("low_stock_warning").then(|| cfg.get_int("low_stock_threshold", 5).unwrap_or(5) as f64),
     };
-    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)) };
+    // the print worker; a failure shows on the till
+    let weak = win.as_weak();
+    let on_event = Arc::new(move |event: PrintEvent| {
+        let message = match event {
+            PrintEvent::Failed { message } => format!("Printer problem: {message}"),
+            PrintEvent::DrawerFailed { message } => format!("The receipt printed, but the cash drawer did not open: {message}"),
+        };
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_notice(message.into());
+            }
+        });
+    });
+    let printer = Rc::new(PrintService::start(ctx.printers.clone(), on_event));
+    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer };
+    // a shift starts at sign-in, as in Python (checkout checks again)
+    let _ = env.shift();
     env.show(&win);
 
     macro_rules! on {
@@ -429,6 +688,24 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         e.show(w);
     });
     on!(on_checkout, |e, w| e.checkout(w));
+    on!(on_pay_changed, |e, w| e.pay_preview(w));
+    on!(on_pay_quick, |e, w, i| {
+        let amount = e.till.borrow().quick_cash.get(i as usize).copied();
+        if let Some(a) = amount {
+            w.set_pay_cash(format!("{a:.2}").into());
+            e.pay_preview(w);
+        }
+    });
+    on!(on_pay_confirm, |e, w| e.pay_confirm(w));
+    on!(on_pay_cancel, |_e, w| w.set_paying(false));
+    on!(on_reprint, |e, w| {
+        let receipt = e.till.borrow().last_receipt.clone();
+        if let Some(r) = receipt {
+            if let Err(err) = e.print(&r, true, false) {
+                w.set_notice(format!("Could not reprint: {err}").into());
+            }
+        }
+    });
     on!(on_ask_cancel, |e, w| e.close_ask(w));
 
     let logout = Rc::new(logout);

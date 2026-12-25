@@ -1,5 +1,5 @@
 // The cashier screen (ui/cashier/cashier_window.py): quick keys, search, cart and totals.
-import { ListView } from "std-widgets.slint";
+import { CheckBox, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, Field } from "widgets.slint";
 
@@ -77,6 +77,26 @@ export component TillWindow inherits Window {
     callback ask-cancel();
     callback logout();
 
+    // ── payment ──
+    in property <bool> paying;
+    in property <string> pay-total;
+    in-out property <int> pay-method;
+    in-out property <string> pay-cash;
+    in-out property <string> pay-card;
+    in property <string> pay-change;
+    in property <string> pay-error;
+    in-out property <bool> pay-print: true;
+    in property <bool> pay-print-locked;
+    in property <[string]> quick-amounts;
+    in property <string> last-change;
+    in property <bool> can-reprint;
+    callback pay-changed();
+    callback pay-quick(int);
+    callback pay-confirm();
+    callback pay-cancel();
+    callback reprint();
+    changed paying => { if !root.paying { search-box.focus-input(); } }
+
     public function focus-search() { search-box.focus-input(); }
 
     changed ask => { if root.ask == "" { search-box.focus-input(); } }
@@ -87,6 +107,11 @@ export component TillWindow inherits Window {
     keys-scope := FocusScope {
         // capture: the search box would otherwise swallow the arrows
         capture-key-pressed(e) => {
+            if root.paying {
+                if e.text == Key.Escape { root.pay-cancel(); return accept; }
+                if e.modifiers.control && (e.text == "p" || e.text == "P") && !root.pay-print-locked { root.pay-print = !root.pay-print; return accept; }
+                return reject;
+            }
             if root.ask != "" { if e.text == Key.Escape { root.ask-cancel(); return accept; } return reject; }
             if e.text == Key.F1 { root.quick-key(0); return accept; }
             if e.text == Key.F2 { root.quick-key(1); return accept; }
@@ -250,6 +275,15 @@ export component TillWindow inherits Window {
                             padding: 8px;
                             Btn { text: "Clear Cart"; fill: Theme.red; clicked => { root.clear(); } }
                         }
+                        if root.can-reprint : HorizontalLayout {
+                            padding: 8px;
+                            Btn { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
+                        }
+                        if root.last-change != "" : VerticalLayout {
+                            padding: 8px;
+                            Text { text: "LAST CHANGE"; color: #9a9690; font-size: 11px; horizontal-alignment: center; }
+                            Text { text: root.last-change; color: #35B866; font-size: 24px; font-weight: 800; horizontal-alignment: center; }
+                        }
                     }
                 }
             }
@@ -268,6 +302,63 @@ export component TillWindow inherits Window {
                         Text { text: t.label; font-size: 11px; font-weight: 700; color: Theme.dark; horizontal-alignment: center; }
                         Text { text: t.value; font-size: t.label == "TOTAL" ? 28px : 20px; font-weight: 800; color: Theme.dark; horizontal-alignment: center; }
                     }
+                }
+            }
+        }
+    }
+
+    if root.paying : Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 460px;
+            height: pay.preferred-height;
+            background: white;
+            border-radius: 12px;
+            pay := VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                Text { text: "Payment"; font-size: 16px; font-weight: 800; color: Theme.text; }
+                Text { text: root.pay-total; font-size: 34px; font-weight: 800; color: Theme.text; horizontal-alignment: center; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for name[i] in ["Cash", "Card", "Split"] : Btn {
+                        text: name;
+                        fill: root.pay-method == i ? Theme.accent : #EEEBE4;
+                        ink: Theme.dark;
+                        clicked => { root.pay-method = i; root.pay-cash = ""; root.pay-card = ""; root.pay-changed(); }
+                    }
+                }
+                if root.pay-method != 1 : Field {
+                    text <=> root.pay-cash;
+                    placeholder: root.pay-method == 2 ? "Cash part" : "Cash given";
+                    init => { self.focus-input(); }
+                    edited(t) => { root.pay-changed(); }
+                    accepted => { root.pay-confirm(); }
+                }
+                if root.pay-method == 2 : Field {
+                    text <=> root.pay-card;
+                    placeholder: "Card part";
+                    edited(t) => { root.pay-changed(); }
+                    accepted => { root.pay-confirm(); }
+                }
+                // card: nothing to type, Enter confirms
+                if root.pay-method == 1 : FocusScope {
+                    height: 0px;
+                    init => { self.focus(); }
+                    key-pressed(e) => { if e.text == Key.Return { root.pay-confirm(); return accept; } reject }
+                }
+                if root.pay-method == 0 : HorizontalLayout {
+                    spacing: 6px;
+                    for a[i] in root.quick-amounts : Btn { text: a; fill: #EEEBE4; ink: Theme.dark; clicked => { root.pay-quick(i); } }
+                }
+                if root.pay-change != "" : Text { text: root.pay-change; font-size: 18px; font-weight: 800; color: Theme.green; horizontal-alignment: center; }
+                if root.pay-error != "" : Text { text: root.pay-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
+                CheckBox { text: "Print receipt   (Ctrl+P)"; enabled: !root.pay-print-locked; checked <=> root.pay-print; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Btn { text: "Cancel"; clicked => { root.pay-cancel(); } }
+                    Btn { text: "Confirm Payment"; fill: Theme.green; clicked => { root.pay-confirm(); } }
                 }
             }
         }

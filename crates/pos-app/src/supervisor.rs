@@ -20,6 +20,10 @@ pub struct Ctx {
     pub products: Arc<ProductsDb>,
     /// For names in places like the stock history.
     pub users: Arc<UsersDb>,
+    /// The sales record.
+    pub sales: Arc<pos_db::SalesDb>,
+    /// Where text copies of receipts go (`None` in tests).
+    pub receipts: Option<std::path::PathBuf>,
     /// The printers of this PC: what is installed, what a driver reports, and where bytes are sent.
     pub printers: Arc<dyn pos_print::PrinterSystem>,
 }
