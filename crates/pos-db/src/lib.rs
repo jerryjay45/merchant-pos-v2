@@ -9,6 +9,7 @@ mod packaging_tests;
 mod item_groups;
 mod products;
 mod stock;
+mod till;
 pub use products::ProductsDb;
 
 use std::{path::Path, sync::Mutex};

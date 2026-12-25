@@ -30,6 +30,7 @@ mod product_form;
 mod product_stock;
 mod quick_keys;
 mod supervisor;
+mod till;
 
 slint::include_modules!();
 
@@ -321,18 +322,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 thread_local! {
     // The signed-in window must stay alive while it is shown. Replaced on the next sign-in.
+    static OPEN_TILL: std::cell::RefCell<Option<TillWindow>> = const { std::cell::RefCell::new(None) };
     static OPEN_WINDOW: std::cell::RefCell<Option<SupervisorWindow>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Opens the window for `user.role` and hides the login window; Logout brings the login back.
-/// Cashiers don't have a window yet (the cashier screen is the next big piece).
 fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
     println!("Signed in: {} ({})", user.full_name, user.role);
     win.set_username("".into());
     win.set_password("".into());
 
     if user.role == Role::Cashier {
-        win.set_info_text(format!("Signed in as {} (cashier). The cashier window comes next.", user.full_name).into());
+        let login = win.as_weak();
+        let shown = till::open(&user, ctx, move || {
+            if let Some(l) = login.upgrade() {
+                let _ = l.show();
+                l.invoke_focus_username();
+            }
+            OPEN_TILL.with(|w| {
+                if let Some(w) = w.borrow().as_ref() {
+                    let _ = w.hide();
+                }
+            });
+        })
+        .and_then(|till| {
+            till.window().set_maximized(true);
+            till.show()?;
+            let _ = win.hide();
+            OPEN_TILL.with(|w| *w.borrow_mut() = Some(till));
+            Ok(())
+        });
+        if let Err(e) = shown {
+            win.set_error_text(format!("Could not open the till: {e}").into());
+        }
         return;
     }
     let login = win.as_weak();
@@ -365,6 +387,7 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 mod ui_tests {
     use std::sync::Arc;
 
+    use slint::Model;
     use pos_core::{PackRole, ProductRepository, Role, User};
     use pos_db::{ConfigDb, ProductsDb, UsersDb};
 
@@ -555,6 +578,108 @@ mod ui_tests {
         win.invoke_form_stock_adjust(true);
         let group = ctx.products.price_groups(GroupKind::Variant).unwrap()[0].id;
         assert_eq!(ctx.products.pool_of(group).unwrap().unwrap().stock, 5.0);
+    }
+
+    fn the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing() {
+        init_backend();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        ctx.products.save(None, &pw("111", "COLA 2L", 100, 300), None, 0.1).unwrap();
+        ctx.products.save(None, &pw("222", "COLA CHERRY 2L", 100, 400), None, 0.1).unwrap();
+        let mut flour = pw("333", "FLOUR", 100, 8000);
+        flour.sold_by = pos_core::quantity::SoldBy::from_index(1);
+        flour.gct = false;
+        ctx.products.save(None, &flour, None, 0.1).unwrap();
+        {
+            use pos_core::QuickKeyRepository;
+            let mut ids = vec![None; pos_core::QUICK_KEY_SLOTS];
+            ids[0] = Some(1);
+            ctx.config.save_quick_key_ids(&ids).unwrap();
+        }
+        let user = User { id: 1, full_name: "C".into(), username: "c".into(), role: Role::Cashier, is_active: true };
+        use pos_core::ConfigRepository;
+        ctx.config.set("require_remove_auth", "1").unwrap();
+        ctx.config.set("allow_cart_qty_edit", "1").unwrap();
+        let hash = pos_core::new_password_hash("secret").unwrap();
+        {
+            use pos_core::user_admin::UserAdminRepository;
+            ctx.users.add_user("Boss", "boss", &hash, Role::Manager, true).unwrap();
+            ctx.users.add_user("Till", "till", &hash, Role::Cashier, true).unwrap();
+        }
+        let win = crate::till::open(&user, ctx, || {}).unwrap();
+        let scan = |text: &str| {
+            win.set_search(text.into());
+            win.invoke_search_enter();
+        };
+        scan("111");
+        win.set_qty("2".into());
+        scan("*111*");
+        assert_eq!(win.get_lines().row_count(), 1);
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "3");
+        // 3 x 3.00, GCT round(3.00 x .165) = 0.49 each
+        assert_eq!(win.get_total().to_string(), "$10.47");
+
+        // real key presses, with the cursor in the search box
+        let press = |key: slint::platform::Key| {
+            use slint::{platform::WindowEvent, ComponentHandle};
+            let text: slint::SharedString = key.into();
+            win.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            win.window().dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        slint::ComponentHandle::show(&win).unwrap();
+        win.invoke_focus_search();
+        scan("COLA");
+        press(slint::platform::Key::DownArrow);
+        assert_eq!(win.get_result_index(), 1, "arrow keys reach the results");
+        press(slint::platform::Key::Escape);
+        assert_eq!(win.get_results().row_count(), 0);
+        win.set_ask("".into());
+        press(slint::platform::Key::F1);
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "4", "F1 adds its quick key");
+
+        // every word, any order; Enter adds the highlighted one
+        scan("2L COLA");
+        assert_eq!(win.get_results().row_count(), 2);
+        win.invoke_move(1);
+        win.invoke_search_enter();
+        assert_eq!(win.get_lines().row_count(), 2);
+        assert_eq!(win.get_results().row_count(), 0);
+
+        scan("333");
+        assert_eq!(win.get_ask().to_string(), "qty");
+        win.set_ask_value("2.5".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_data(2).unwrap().qty.to_string(), "2.5 lb");
+
+        scan("nothing");
+        assert!(win.get_notice().contains("not found"));
+
+        win.invoke_cart_step(1);
+        assert_eq!((win.get_cart_number(), win.get_lines().row_count()), (2, 0));
+        win.invoke_cart_step(-1);
+        // the quantity can be changed, and removing needs a supervisor
+        win.invoke_edit_qty(0);
+        win.set_ask_value("5".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "5");
+        win.invoke_clear();
+        assert_eq!(win.get_ask().to_string(), "auth");
+        win.invoke_ask_cancel();
+        assert_eq!(win.get_lines().row_count(), 3);
+        win.invoke_remove(0);
+        win.set_ask_user("TILL".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 3, "a cashier can't approve");
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 2);
+        assert_eq!(win.get_ask_value().to_string(), "");
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -1624,6 +1749,7 @@ mod ui_tests {
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("edit_product_adds_and_removes_stock_by_units_cases_and_shared_group", edit_product_adds_and_removes_stock_by_units_cases_and_shared_group),
+            ("the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing", the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
