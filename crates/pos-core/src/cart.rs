@@ -125,6 +125,16 @@ impl Cart {
     }
 }
 
+/// A weight typed in "lb" or "kg", expressed in the other, to three decimals (utils/quantity.py).
+pub fn convert_weight(q: f64, from: &str, to: &str) -> f64 {
+    const LB_PER_KG: f64 = 2.20462262;
+    clean_qty(match (from, to) {
+        ("kg", "lb") => q * LB_PER_KG,
+        ("lb", "kg") => q / LB_PER_KG,
+        _ => q,
+    })
+}
+
 /// The Code / Name / Hybrid switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SearchMode {
@@ -197,6 +207,7 @@ mod tests {
             Some(SlotSetting { source: SlotSource::Custom { min_qty: 3, percent: 4.0 }, starts: None, ends: None });
         let t = cart.totals(0.165, &[], "2026-12-24");
         assert_eq!((t.subtotal, t.discount, t.gct, t.total), (14400, 576, 0, 13824));
+        assert_eq!((convert_weight(1.0, "kg", "lb"), convert_weight(2.0, "lb", "kg"), convert_weight(2.5, "lb", "lb")), (2.205, 0.907, 2.5));
         assert_eq!(clean_scan("*7520461*\r\n"), "7520461");
     }
 }

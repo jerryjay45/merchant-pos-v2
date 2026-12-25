@@ -2,7 +2,7 @@
 //! everything the UI needs goes through the types and traits in this crate.
 
 pub mod cart;
-pub use cart::{clean_scan, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
+pub use cart::{clean_scan, convert_weight, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
 pub mod sale;
 pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};
 pub mod calibration;

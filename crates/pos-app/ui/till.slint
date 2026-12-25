@@ -2,17 +2,24 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, CheckRow, Field } from "widgets.slint";
+import { MiscBox, PickLine, PriceBox, RemoveBox } from "till_tools.slint";
+export { PickLine }
 
 export struct TillLine { name: string, qty: string, price: string, discount: string, gct: string, total: string }
 export struct TillKey { label: string, price: string }
+export struct TillResult { name: string, badge: string, rest: string }
 
 component Btn inherits Rectangle {
     in property <string> text;
     in property <color> fill: #2A2A2A;
     in property <color> ink: white;
+    in property <color> line: transparent;
+    in property <length> radius: 8px;
     callback clicked();
     height: 38px;
-    border-radius: 6px;
+    border-radius: root.radius;
+    border-width: 1px;
+    border-color: root.line;
     background: root.fill;
     opacity: touch.has-hover ? 0.85 : 1.0;
     Text { text: root.text; color: root.ink; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
@@ -20,12 +27,23 @@ component Btn inherits Rectangle {
 }
 
 component Cell inherits Text {
-    in property <length> w: 96px;
+    in property <length> w: 100px;
+    in property <bool> divider: false;
     width: root.w;
     horizontal-alignment: center;
     vertical-alignment: center;
     font-size: 13px;
     color: Theme.text;
+    if root.divider : Rectangle { x: 0px; width: 1px; height: parent.height; background: #2e2e2e; }
+}
+
+// A dark pill in the right-hand panel.
+component Side inherits Btn {
+    height: 36px;
+    radius: 14px;
+    fill: #2A2A2A;
+    line: #3a3a3a;
+    ink: #e8e6e0;
 }
 
 export component TillWindow inherits Window {
@@ -40,7 +58,8 @@ export component TillWindow inherits Window {
     in-out property <string> search;
     in property <string> mode;
     in property <string> clock;
-    in property <[string]> results;
+    in property <[TillResult]> results;
+    in property <string> gct-label: "GCT";
     in property <int> result-index: -1;
     in property <string> matches;
     in-out property <string> notice;
@@ -63,7 +82,22 @@ export component TillWindow inherits Window {
     in property <string> ask-ok-text: "OK";
     in property <string> ask-cancel-text: "Cancel";
     callback ask-other();
-    callback end-shift();
+    // weighing: the unit typed in, and what it comes to
+    in-out property <string> ask-unit;
+    in property <string> ask-total;
+    callback ask-value-changed();
+    callback open-drawer();
+    callback supervisor();
+    callback menu-choose(int);
+    callback menu-close();
+    in property <string> menu-status;
+    in property <bool> menu-open-shift;
+    in property <bool> menu-has-float;
+    in property <bool> menu-can-end;
+    in-out property <string> ask-reason;
+    in property <string> ask-reason-hint;
+    /// the Supervisor menu or one of its boxes is up
+    out property <bool> in-menu: root.ask == "menu" || root.ask == "cash";
 
     callback search-enter();
     callback search-edited();
@@ -82,6 +116,43 @@ export component TillWindow inherits Window {
     callback ask-cancel();
     callback logout();
 
+    // ── misc item, price check, remove items ("misc", "price", "remove") ──
+    in property <string> tool;
+    in-out property <string> misc-desc;
+    in-out property <string> misc-qty;
+    in-out property <string> misc-price;
+    in-out property <bool> misc-gct;
+    in property <string> misc-preview;
+    in property <bool> misc-ready;
+    in property <string> misc-error;
+    in-out property <string> price-search;
+    in property <[string]> price-results;
+    in-out property <int> price-selected;
+    in property <string> price-name;
+    in property <string> price-price;
+    in property <string> price-gct;
+    in property <string> price-stock;
+    in property <string> price-margin;
+    in property <string> price-message;
+    in property <[PickLine]> remove-lines;
+    in property <bool> remove-needs-approval;
+    in-out property <string> remove-user;
+    in-out property <string> remove-pass;
+    in property <string> remove-summary;
+    in property <string> remove-error;
+    callback open-misc();
+    callback misc-changed();
+    callback misc-add();
+    callback open-price();
+    callback price-edited();
+    callback price-move(int);
+    callback price-pick(int);
+    callback price-add();
+    callback open-remove();
+    callback remove-toggle(int);
+    callback remove-confirm();
+    callback close-tool();
+
     // ── payment ──
     in property <bool> paying;
     in property <string> pay-total;
@@ -89,6 +160,8 @@ export component TillWindow inherits Window {
     in-out property <string> pay-cash;
     in-out property <string> pay-card;
     in property <string> pay-change;
+    in property <bool> pay-ready;
+    in property <string> symbol: "$";
     in property <string> pay-error;
     in-out property <bool> pay-print: true;
     in property <bool> pay-print-locked;
@@ -107,7 +180,7 @@ export component TillWindow inherits Window {
     changed ask => {
         if root.ask == "" { search-box.focus-input(); }
         // these have no box to type in: take the keyboard away from the search behind
-        if root.ask == "float" || root.ask == "info" { keys-scope.focus(); }
+        if root.ask == "float" || root.ask == "info" || root.ask == "menu" { keys-scope.focus(); }
     }
     init => {
         // light widgets (scroll bars) whatever the desktop theme, like the other windows
@@ -123,6 +196,12 @@ export component TillWindow inherits Window {
             if root.paying {
                 if e.text == Key.Escape { root.pay-cancel(); return accept; }
                 if e.modifiers.control && (e.text == "p" || e.text == "P") && !root.pay-print-locked { root.pay-print = !root.pay-print; return accept; }
+                return reject;
+            }
+            if root.tool != "" {
+                if e.text == Key.Escape { root.close-tool(); return accept; }
+                if root.tool == "price" && e.text == Key.DownArrow { root.price-move(1); return accept; }
+                if root.tool == "price" && e.text == Key.UpArrow { root.price-move(-1); return accept; }
                 return reject;
             }
             if root.ask != "" { if e.text == Key.Escape { root.ask-cancel(); return accept; } return reject; }
@@ -156,28 +235,42 @@ export component TillWindow inherits Window {
             Rectangle {
                 height: 44px;
                 background: Theme.dark;
-                Text { x: 14px; text: "Cashier  ·  " + root.cashier; color: white; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                Text { text: root.clock; color: #9a9690; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                Btn { x: parent.width - 220px; y: 6px; width: 100px; height: 32px; text: "End shift"; clicked => { root.end-shift(); } }
-                Btn { x: parent.width - 110px; y: 6px; width: 100px; height: 32px; text: "Logout"; clicked => { root.logout(); } }
+                HorizontalLayout {
+                    x: 14px;
+                    width: self.preferred-width;
+                    spacing: 10px;
+                    Text { text: "POS System  |  Cashier:  " + root.cashier; color: white; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        padding-left: 10px;
+                        Btn { width: 130px; height: 30px; radius: 15px; fill: transparent; line: Theme.accent; text: root.mode; clicked => { root.next-mode(); search-box.focus-input(); } }
+                    }
+                }
+                Text { text: root.clock; color: #9a9690; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                Btn { x: parent.width - 100px; y: 7px; width: 86px; height: 30px; radius: 15px; fill: Theme.accent; ink: Theme.dark; text: "Logout  ↗"; clicked => { root.logout(); } }
             }
             HorizontalLayout {
                 // quick keys
                 Rectangle {
-                    width: 150px;
+                    width: 106px;
                     background: Theme.dark-2;
                     VerticalLayout {
-                        padding: 6px;
-                        spacing: 6px;
+                        padding: 4px;
+                        padding-top: 10px;
+                        spacing: 5px;
+                        alignment: start;
                         for k[i] in root.keys : Rectangle {
-                            border-radius: 6px;
-                            background: k-touch.has-hover && k.label != "" ? #3A3A3A : #2A2A2A;
+                            height: 52px;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: k.label == "" ? #333333 : #4a4a4a;
+                            background: k.label == "" ? transparent : k-touch.has-hover ? #3A3A3A : #2A2A2A;
                             VerticalLayout {
-                                padding: 6px;
+                                padding: 3px;
                                 alignment: center;
-                                Text { text: "F" + (i + 1); color: Theme.accent; font-size: 10px; font-weight: 800; }
-                                Text { text: k.label == "" ? "—" : k.label; color: white; font-size: 11px; overflow: elide; }
-                                Text { text: k.price; color: #35B866; font-size: 11px; font-weight: 700; }
+                                Text { text: "F" + (i + 1); color: #8d8a83; font-size: 10px; font-weight: 800; horizontal-alignment: center; }
+                                Text { text: k.label == "" ? "—" : k.label; color: white; font-size: 10px; overflow: elide; horizontal-alignment: center; }
+                                if k.price != "" : Text { text: k.price; color: #35B866; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
                             }
                             k-touch := TouchArea { clicked => { root.quick-key(i); } }
                         }
@@ -186,22 +279,24 @@ export component TillWindow inherits Window {
                 // search and cart
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    padding: 10px;
-                    spacing: 8px;
+                    spacing: 0px;
                     HorizontalLayout {
+                        padding: 9px;
                         spacing: 8px;
-                        Text { text: "Qty"; vertical-alignment: center; font-weight: 700; color: Theme.label; }
-                        qty-box := Field { width: 70px; text <=> root.qty; accepted => { search-box.focus-input(); } }
+                        Text { text: "Qty:"; vertical-alignment: center; font-size: 12px; color: Theme.label; }
+                        qty-box := Field { width: 76px; height: 32px; text <=> root.qty; accepted => { search-box.focus-input(); } }
                         search-box := Field {
                             horizontal-stretch: 1;
+                            height: 32px;
+                            border-radius: 16px;
+                            border-width: 2px;
                             text <=> root.search;
-                            placeholder: "Scan or search  ·  ↵ on empty = Checkout";
+                            placeholder: "Scan or search products  ·  ↵ on empty = Checkout";
                             force-upper: true;
                             edited(t) => { root.search-edited(); }
                             accepted => { root.search-enter(); }
                         }
-                        Btn { width: 120px; height: 40px; text: root.mode; clicked => { root.next-mode(); search-box.focus-input(); } }
-                        AmberButton { width: 130px; height: 40px; text: "Checkout"; clicked => { root.checkout(); } }
+                        Btn { width: 110px; height: 32px; radius: 16px; fill: Theme.accent; ink: Theme.dark; text: "Checkout"; clicked => { root.checkout(); } }
                     }
                     if root.notice != "" : Text { text: root.notice; color: Theme.red; font-size: 13px; font-weight: 700; wrap: word-wrap; }
                     if root.banner != "" : Rectangle {
@@ -211,29 +306,40 @@ export component TillWindow inherits Window {
                         Text { text: root.banner; color: white; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                         Timer { interval: 3.5s; running: root.banner != ""; triggered => { root.banner = ""; } }
                     }
-                    if root.matches != "" : Text { text: root.matches; color: Theme.muted; font-size: 12px; }
+                    if root.matches != "" : HorizontalLayout { padding-left: 8px; Text { text: root.matches; color: Theme.muted; font-size: 11px; } }
                     if root.results.length > 0 : ListView {
-                        height: min(root.results.length * 34px, 204px);
-                        content-y: -max(0, root.result-index - 5) * 34px;
+                        height: min(root.results.length * 36px, 190px);
+                        content-y: -max(0, root.result-index - 4) * 36px;
                         for r[i] in root.results : Rectangle {
-                            height: 34px;
-                            background: i == root.result-index ? #FBE3B5 : row.has-hover ? #FFF4DE : #FAFAF8;
-                            Text { x: 12px; width: parent.width - 24px; text: r; font-size: 13px; vertical-alignment: center; overflow: elide; color: Theme.text; }
+                            height: 36px;
+                            background: i == root.result-index ? #FBE3B5 : row.has-hover ? #FFF4DE : white;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                            HorizontalLayout {
+                                x: 14px;
+                                width: parent.width - 28px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: r.name; font-size: 13px; vertical-alignment: center; color: Theme.text; }
+                                if r.badge != "" : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 17px;
+                                        background: #5f5b55;
+                                        HorizontalLayout { padding-left: 4px; padding-right: 4px; Text { text: r.badge; color: white; font-size: 11px; font-weight: 700; vertical-alignment: center; } }
+                                    }
+                                }
+                                Text { text: r.rest; font-size: 13px; vertical-alignment: center; color: Theme.text; }
+                            }
                             row := TouchArea { clicked => { root.pick(i); } }
                         }
                     }
                     Rectangle {
-                        height: 30px;
+                        height: 40px;
                         background: Theme.dark;
                         HorizontalLayout {
-                            padding-left: 10px;
-                            Text { horizontal-stretch: 1; text: "Item"; color: white; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                            Cell { text: "Qty"; color: white; }
-                            Cell { text: "Price"; color: white; }
-                            Cell { text: "Discount"; color: white; }
-                            Cell { text: "GCT"; color: white; }
-                            Cell { text: "Total"; color: white; }
-                            Rectangle { width: 40px; }
+                            Text { horizontal-stretch: 1; text: "Product"; color: Theme.accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            for h in ["Qty", "Price", "Discount", root.gct-label, "Total"] : Cell { text: h; color: Theme.accent; font-size: 11px; font-weight: 700; divider: true; }
+                            Cell { w: 60px; text: "Remove"; color: Theme.accent; font-size: 11px; font-weight: 700; divider: true; }
                         }
                     }
                     if root.lines.length == 0 : Text { vertical-stretch: 1; text: "Cart is empty. Scan an item to start."; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
@@ -241,13 +347,13 @@ export component TillWindow inherits Window {
                         vertical-stretch: 1;
                         for l[i] in root.lines : Rectangle {
                             height: 38px;
-                            background: mod(i, 2) == 0 ? white : #FAFAF8;
+                            background: white;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
                             HorizontalLayout {
-                                padding-left: 10px;
+                                padding-left: 13px;
                                 Text { horizontal-stretch: 1; min-width: 0px; text: l.name; font-size: 13px; color: Theme.text; vertical-alignment: center; overflow: elide; }
                                 Cell {
                                     text: l.qty;
-                                    font-weight: 700;
                                     color: root.qty-edit ? Theme.accent-dark : Theme.text;
                                     TouchArea { enabled: root.qty-edit; clicked => { root.edit-qty(i); } }
                                 }
@@ -256,8 +362,8 @@ export component TillWindow inherits Window {
                                 Cell { text: l.gct; }
                                 Cell { text: l.total; font-weight: 700; }
                                 Rectangle {
-                                    width: 40px;
-                                    Btn { x: 7px; y: 6px; width: 26px; height: 26px; text: "✕"; fill: Theme.red; clicked => { root.remove(i); } }
+                                    width: 60px;
+                                    Btn { x: 17px; y: 6px; width: 26px; height: 26px; radius: 5px; text: "✕"; fill: Theme.red; clicked => { root.remove(i); } }
                                 }
                             }
                         }
@@ -265,33 +371,36 @@ export component TillWindow inherits Window {
                 }
                 // cart selector
                 Rectangle {
-                    width: 180px;
+                    width: 190px;
                     background: Theme.dark-2;
                     VerticalLayout {
                         alignment: start;
                         spacing: 8px;
                         Rectangle {
-                            height: 92px;
+                            height: 118px;
                             background: root.cart-colors[root.cart-number - 1];
                             VerticalLayout {
-                                padding: 8px;
+                                padding: 9px;
                                 spacing: 4px;
-                                Text { text: "Cart " + root.cart-number; font-size: 16px; font-weight: 800; horizontal-alignment: center; color: Theme.dark; }
-                                Text { text: root.lines.length + (root.lines.length == 1 ? " item" : " items"); font-size: 11px; horizontal-alignment: center; color: Theme.dark; }
+                                Text { text: "Cart " + root.cart-number; font-size: 17px; font-weight: 800; horizontal-alignment: center; color: Theme.dark; }
+                                Text { text: "(" + root.lines.length + (root.lines.length == 1 ? " item)" : " items)"); font-size: 11px; horizontal-alignment: center; color: Theme.dark; }
                                 HorizontalLayout {
-                                    spacing: 8px;
-                                    Btn { text: "←"; height: 32px; clicked => { root.cart-step(-1); } }
-                                    Btn { text: "→"; height: 32px; clicked => { root.cart-step(1); } }
+                                    padding-top: 8px;
+                                    spacing: 22px;
+                                    for step in [-1, 1] : Btn { text: step < 0 ? "←" : "→"; height: 48px; radius: 14px; fill: #00000040; line: #ffffff55; clicked => { root.cart-step(step); } }
                                 }
                             }
                         }
-                        HorizontalLayout {
-                            padding: 8px;
-                            Btn { text: "Clear Cart"; fill: Theme.red; clicked => { root.clear(); } }
-                        }
-                        if root.can-reprint : HorizontalLayout {
-                            padding: 8px;
-                            Btn { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Side { text: "Clear Cart"; clicked => { root.clear(); } }
+                            Side { text: "✱  Misc Item"; clicked => { root.open-misc(); } }
+                            Side { text: "▦  Price Check"; clicked => { root.open-price(); } }
+                            Side { text: "⊘  Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
+                            Side { text: "Open Drawer"; clicked => { root.open-drawer(); } }
+                            Side { text: "Supervisor"; clicked => { root.supervisor(); } }
+                            if root.can-reprint : Side { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
                         }
                         if root.last-change != "" : VerticalLayout {
                             padding: 8px;
@@ -306,77 +415,168 @@ export component TillWindow inherits Window {
                 height: 70px;
                 background: root.cart-colors[root.cart-number - 1];
                 HorizontalLayout {
-                    for t in [
-                        { label: "SUBTOTAL", value: root.subtotal },
-                        { label: "GCT", value: root.gct },
-                        { label: "DISCOUNT", value: root.discount },
+                    for t[i] in [
+                        { label: "Subtotal", value: root.subtotal },
+                        { label: root.gct-label, value: root.gct },
+                        { label: "Discount", value: root.discount },
                         { label: "TOTAL", value: root.total },
-                    ] : VerticalLayout {
-                        alignment: center;
-                        Text { text: t.label; font-size: 11px; font-weight: 700; color: Theme.dark; horizontal-alignment: center; }
-                        Text { text: t.value; font-size: t.label == "TOTAL" ? 28px : 20px; font-weight: 800; color: Theme.dark; horizontal-alignment: center; }
+                    ] : Rectangle {
+                        horizontal-stretch: i == 3 ? 2 : 1;
+                        preferred-width: i == 3 ? 400px : 200px;
+                        if i > 0 : Rectangle { x: 0px; width: 1px; height: parent.height; background: #00000022; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Text { text: t.label; font-size: i == 3 ? 14px : 12px; color: Theme.dark; horizontal-alignment: center; }
+                            Text { text: t.value; font-size: i == 3 ? 28px : 17px; font-weight: 800; color: Theme.dark; horizontal-alignment: center; }
+                        }
                     }
                 }
             }
         }
     }
 
+    if root.tool == "misc" : MiscBox {
+        desc <=> root.misc-desc;
+        qty <=> root.misc-qty;
+        price <=> root.misc-price;
+        gct <=> root.misc-gct;
+        preview: root.misc-preview;
+        ready: root.misc-ready;
+        error: root.misc-error;
+        changed => { root.misc-changed(); }
+        add => { root.misc-add(); }
+        close => { root.close-tool(); }
+    }
+    if root.tool == "price" : PriceBox {
+        search <=> root.price-search;
+        results: root.price-results;
+        selected: root.price-selected;
+        name: root.price-name;
+        price: root.price-price;
+        gct: root.price-gct;
+        stock: root.price-stock;
+        margin: root.price-margin;
+        message: root.price-message;
+        edited => { root.price-edited(); }
+        pick(i) => { root.price-pick(i); }
+        add => { root.price-add(); }
+        close => { root.close-tool(); }
+    }
+    if root.tool == "remove" : RemoveBox {
+        lines: root.remove-lines;
+        needs-approval: root.remove-needs-approval;
+        user <=> root.remove-user;
+        pass <=> root.remove-pass;
+        summary: root.remove-summary;
+        error: root.remove-error;
+        toggle(i) => { root.remove-toggle(i); }
+        confirm => { root.remove-confirm(); }
+        close => { root.close-tool(); }
+    }
+
     if root.paying : Rectangle {
-        background: #00000080;
+        background: #00000040;
         TouchArea { }
         Rectangle {
-            width: 460px;
+            width: 400px;
             height: pay.preferred-height;
             background: white;
-            border-radius: 12px;
+            border-radius: 10px;
+            clip: true;
             pay := VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
-                Text { text: "Payment"; font-size: 16px; font-weight: 800; color: Theme.text; }
-                Text { text: root.pay-total; font-size: 34px; font-weight: 800; color: Theme.text; horizontal-alignment: center; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    for name[i] in ["Cash", "Card", "Split"] : Btn {
-                        text: name;
-                        fill: root.pay-method == i ? Theme.accent : #EEEBE4;
-                        ink: Theme.dark;
-                        clicked => { root.pay-method = i; root.pay-cash = ""; root.pay-card = ""; root.pay-changed(); }
+                Rectangle {
+                    height: 48px;
+                    background: Theme.dark;
+                    Text { x: 20px; text: "Checkout"; color: white; font-size: 15px; font-weight: 800; vertical-alignment: center; }
+                }
+                Rectangle {
+                    height: 50px;
+                    background: #FBEEDB;
+                    HorizontalLayout {
+                        for t[i] in [
+                            { label: "Subtotal", value: root.subtotal },
+                            { label: "GCT", value: root.gct },
+                            { label: "Discount", value: root.discount },
+                            { label: "Total Due", value: root.pay-total },
+                        ] : VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: t.label; font-size: 10px; font-weight: 700; color: Theme.accent-dark; horizontal-alignment: center; }
+                            Text { text: t.value; font-size: i == 3 ? 14px : 13px; font-weight: 800; color: i == 3 ? Theme.dark : Theme.accent-dark; horizontal-alignment: center; }
+                        }
                     }
                 }
-                if root.pay-method != 1 : Field {
-                    text <=> root.pay-cash;
-                    placeholder: root.pay-method == 2 ? "Cash part" : "Cash given";
-                    init => { self.focus-input(); }
-                    edited(t) => { root.pay-changed(); }
-                    accepted => { root.pay-confirm(); }
-                }
-                if root.pay-method == 2 : Field {
-                    text <=> root.pay-card;
-                    placeholder: "Card part";
-                    edited(t) => { root.pay-changed(); }
-                    accepted => { root.pay-confirm(); }
-                }
-                // card: nothing to type, Enter confirms
-                if root.pay-method == 1 : FocusScope {
-                    height: 0px;
-                    init => { self.focus(); }
-                    key-pressed(e) => { if e.text == Key.Return { root.pay-confirm(); return accept; } reject }
-                }
-                if root.pay-method == 0 : HorizontalLayout {
-                    spacing: 6px;
-                    for a[i] in root.quick-amounts : Btn { text: a; fill: #EEEBE4; ink: Theme.dark; clicked => { root.pay-quick(i); } }
-                }
-                if root.pay-change != "" : Text { text: root.pay-change; font-size: 18px; font-weight: 800; color: Theme.green; horizontal-alignment: center; }
-                if root.pay-error != "" : Text { text: root.pay-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
-                CheckRow {
-                    text: root.pay-print-locked ? "Print receipt   (set by your supervisor)" : "Print receipt   (Ctrl+P)";
-                    enabled: !root.pay-print-locked;
-                    checked <=> root.pay-print;
-                }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Btn { text: "Cancel"; clicked => { root.pay-cancel(); } }
-                    Btn { text: "Confirm Payment"; fill: Theme.green; clicked => { root.pay-confirm(); } }
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for name[i] in ["Cash", "Card", "Split"] : Btn {
+                            height: 34px;
+                            text: name;
+                            fill: root.pay-method == i ? Theme.accent : white;
+                            line: root.pay-method == i ? Theme.accent : Theme.border;
+                            ink: Theme.dark;
+                            clicked => { root.pay-method = i; root.pay-cash = ""; root.pay-card = ""; root.pay-changed(); }
+                        }
+                    }
+                    if root.pay-method != 1 : Text { text: root.pay-method == 2 ? "CASH PART" : "CASH TENDERED"; font-size: 11px; font-weight: 700; color: Theme.label; }
+                    if root.pay-method != 1 : HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: root.symbol; font-size: 18px; font-weight: 800; color: Theme.label; vertical-alignment: center; }
+                        Field {
+                            height: 36px;
+                            text-size: 20px;
+                            align-right: true;
+                            text <=> root.pay-cash;
+                            placeholder: "0.00";
+                            init => { self.focus-input(); }
+                            edited(t) => { root.pay-changed(); }
+                            accepted => { root.pay-confirm(); }
+                        }
+                    }
+                    if root.pay-method == 2 : Text { text: "CARD PART"; font-size: 11px; font-weight: 700; color: Theme.label; }
+                    if root.pay-method == 2 : Field {
+                        height: 36px;
+                        text-size: 20px;
+                        align-right: true;
+                        text <=> root.pay-card;
+                        placeholder: "0.00";
+                        edited(t) => { root.pay-changed(); }
+                        accepted => { root.pay-confirm(); }
+                    }
+                    // card: nothing to type, Enter confirms
+                    if root.pay-method == 1 : FocusScope {
+                        height: 0px;
+                        init => { self.focus(); }
+                        key-pressed(e) => { if e.text == Key.Return { root.pay-confirm(); return accept; } reject }
+                    }
+                    if root.pay-method == 0 : HorizontalLayout {
+                        spacing: 6px;
+                        for a[i] in root.quick-amounts : Btn { height: 28px; radius: 14px; text: a; fill: white; line: Theme.border; ink: Theme.dark; clicked => { root.pay-quick(i); } }
+                    }
+                    if root.pay-method != 1 : Rectangle {
+                        height: 44px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: #F6F5F2;
+                        Text { x: 16px; text: "Change Due"; color: Theme.label; font-size: 13px; vertical-alignment: center; }
+                        Text { x: parent.width - self.width - 16px; text: root.pay-change == "" ? root.symbol + "0.00" : root.pay-change; font-size: 19px; font-weight: 800; color: root.pay-change == "" ? Theme.muted : Theme.green; vertical-alignment: center; }
+                    }
+                    if root.pay-error != "" : Text { text: root.pay-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
+                    CheckRow {
+                        text: root.pay-print-locked ? "Print receipt   (set by your supervisor)" : "Print receipt   (Ctrl+P)";
+                        enabled: !root.pay-print-locked;
+                        checked <=> root.pay-print;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Btn { width: 80px; height: 40px; text: "Cancel"; fill: Theme.dark; clicked => { root.pay-cancel(); } }
+                        Btn { height: 40px; text: "Confirm Payment"; fill: root.pay-ready ? Theme.accent : #D3D1C7; ink: Theme.dark; clicked => { root.pay-confirm(); } }
+                    }
                 }
             }
         }
@@ -395,6 +595,42 @@ export component TillWindow inherits Window {
                 spacing: 10px;
                 Text { text: root.ask-title; font-size: 16px; font-weight: 800; color: Theme.text; wrap: word-wrap; }
                 if root.ask-note != "" : Text { text: root.ask-note; font-size: 13px; color: Theme.label; wrap: word-wrap; }
+                if root.ask == "menu" : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: root.menu-status; font-size: 12px; color: Theme.label; wrap: word-wrap; }
+                    for item[i] in ["Paid-out…", "Safe drop…", "Change float…", "Print X-report", "End of shift…"] : Btn {
+                        property <bool> usable: i <= 1 ? root.menu-open-shift && root.menu-has-float : i == 4 ? root.menu-can-end : root.menu-open-shift;
+                        height: 42px;
+                        text: item;
+                        fill: Theme.warm-white;
+                        line: Theme.border;
+                        ink: self.usable ? Theme.text : #a8a69e;
+                        clicked => { if self.usable { root.menu-choose(i); } }
+                    }
+                }
+                if root.ask == "weigh" : HorizontalLayout {
+                    spacing: 8px;
+                    Field {
+                        height: 44px;
+                        text-size: 22px;
+                        border-width: 2px;
+                        text <=> root.ask-value;
+                        placeholder: "Weight";
+                        init => { self.focus-input(); self.select-all(); }
+                        edited(t) => { root.ask-value-changed(); }
+                        accepted => { root.ask-ok(); }
+                    }
+                    for u in ["lb", "kg"] : Btn {
+                        width: 52px;
+                        height: 44px;
+                        text: u;
+                        fill: root.ask-unit == u ? Theme.accent : white;
+                        line: root.ask-unit == u ? Theme.accent : Theme.border;
+                        ink: Theme.dark;
+                        clicked => { root.ask-unit = u; root.ask-value-changed(); }
+                    }
+                }
+                if root.ask == "weigh" : Text { text: root.ask-total; font-size: 15px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
                 if root.ask == "auth" || root.ask == "float-change" || root.ask == "count-confirm" : Field {
                     text <=> root.ask-user;
                     force-upper: true;
@@ -407,23 +643,27 @@ export component TillWindow inherits Window {
                     placeholder: "Password";
                     accepted => { root.ask-ok(); }
                 }
-                if root.ask == "weigh" || root.ask == "qty" : Field {
+                if root.ask == "qty" : Field {
                     text <=> root.ask-value;
                     init => { self.focus-input(); self.select-all(); }
                     accepted => { root.ask-ok(); }
                 }
-                if root.ask == "float-change" || root.ask == "count" || root.ask == "count-confirm" : Field {
+                if root.ask == "float-change" || root.ask == "count" || root.ask == "count-confirm" || root.ask == "cash" : Field {
                     text <=> root.ask-amount;
                     placeholder: "Amount";
-                    init => { if root.ask == "count" { self.focus-input(); } }
-                    accepted => { root.ask-ok(); }
+                    init => { if root.ask == "count" || root.ask == "cash" { self.focus-input(); self.select-all(); } }
+                    accepted => { if root.ask != "cash" { root.ask-ok(); } }
+                }
+                if root.ask == "cash" && root.ask-reason-hint != "" : Field {
+                    text <=> root.ask-reason;
+                    placeholder: root.ask-reason-hint;
                 }
                 if root.ask-error != "" : Text { text: root.ask-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 10px;
-                    if root.ask != "info" && root.ask != "float" : Btn { text: root.ask-cancel-text; clicked => { root.ask-cancel(); } }
+                    if root.ask != "info" && root.ask != "float" && root.ask != "menu" : Btn { text: root.ask-cancel-text; clicked => { root.ask-cancel(); } }
                     if root.ask == "float" : Btn { text: "Call supervisor"; clicked => { root.ask-other(); } }
-                    Btn { text: root.ask == "float" ? "It matches" : root.ask-ok-text; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
+                    Btn { text: root.ask == "float" ? "It matches" : root.ask == "menu" ? "Done" : root.ask-ok-text; fill: Theme.accent; ink: Theme.dark; clicked => { root.ask-ok(); } }
                 }
             }
         }

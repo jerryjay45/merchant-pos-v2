@@ -22,7 +22,11 @@ use pos_core::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::{supervisor::Ctx, TillKey, TillLine, TillWindow};
+use crate::{supervisor::Ctx, TillKey, TillLine, TillResult, TillWindow};
+
+mod tools;
+
+mod menu;
 
 const CARTS: usize = 3;
 const SHOWN: usize = 30;
@@ -38,7 +42,12 @@ enum Ask {
     /// The float to agree before selling.
     Float(i64),
     FloatChange(i64),
-    EndShift,
+    OpenDrawer,
+    /// Signing in to the Supervisor menu.
+    Supervisor,
+    Menu,
+    Cash(menu::CashKind),
+    ConfirmEnd,
     /// The cashier's blind count of the closed shift.
     CashierCount(i64),
     /// A supervisor confirms or corrects what the cashier counted.
@@ -63,6 +72,8 @@ struct Till {
     selected: Option<usize>,
     quick: Vec<Option<i64>>,
     ask: Option<Ask>,
+    /// Who signed in to the Supervisor menu.
+    boss: Option<User>,
     gct_rate: f64,
     levels: Vec<DiscountLevel>,
     symbol: String,
@@ -73,6 +84,9 @@ struct Till {
     session: i64,
     quick_cash: Vec<f64>,
     last_receipt: Option<Receipt>,
+    /// Price check: the matches listed, and the product shown.
+    price_found: Vec<SellItem>,
+    checked: Option<SellItem>,
 }
 
 #[derive(Clone)]
@@ -81,6 +95,8 @@ struct Env {
     ctx: Arc<Ctx>,
     till: Rc<RefCell<Till>>,
     printer: Rc<PrintService>,
+    /// Closes an untouched Supervisor menu.
+    idle: Rc<slint::Timer>,
 }
 
 /// "25 Dec 2026   05:47:09 PM", as the Python top bar shows it.
@@ -161,10 +177,9 @@ impl Env {
         if item.unit.is_empty() {
             self.put(win, item, qty);
         } else {
-            let price = format!("{} per {}", format_money(item.price_cents, &self.till.borrow().symbol), item.unit);
             let typed = if qty == 1.0 { String::new() } else { fmt_qty(qty) };
-            let title = format!("Weight of {} ({})", item.name, item.unit);
-            self.ask(win, Ask::Weigh(item), "qty", &title, &price, &typed);
+            let (name, unit, price) = (item.name.clone(), item.unit.clone(), item.price_cents);
+            self.weigh(win, Ask::Weigh(item), &name, &unit, price, &typed, "Add (Enter)");
         }
     }
 
@@ -213,16 +228,20 @@ impl Env {
         let over = found.len() > SHOWN;
         found.truncate(SHOWN);
         let symbol = self.till.borrow().symbol.clone();
-        let rows: Vec<SharedString> = found
+        let rows: Vec<TillResult> = found
             .iter()
             .map(|p| {
                 let unit = if p.unit.is_empty() { String::new() } else { format!("/{}", p.unit) };
                 let gct = if p.gct { "GCT" } else { "No GCT" };
-                format!("{}  —  {}{unit}   [{gct}]", p.line_name(), format_money(p.price_cents, &symbol)).into()
+                TillResult {
+                    name: p.name.as_str().into(),
+                    badge: p.pack_label.as_str().into(),
+                    rest: format!("—  {}{unit}   [{gct}]", format_money(p.price_cents, &symbol)).into(),
+                }
             })
             .collect();
         win.set_matches(
-            if over { format!("{SHOWN}+ matches: showing the first {SHOWN}. Keep typing to narrow it down.") } else { format!("{} matches", found.len()) }.into(),
+            if over { format!("{SHOWN}+ matches: showing the first {SHOWN}. Keep typing to narrow it down.") } else { format!("{} matches for \"{text}\"", found.len()) }.into(),
         );
         win.set_results(ModelRc::new(VecModel::from(rows)));
         win.set_result_index(0);
@@ -293,17 +312,6 @@ impl Env {
                 None
             }
         }
-    }
-
-    fn end_shift_pressed(&self, win: &TillWindow) {
-        if win.get_paying() || self.till.borrow().ask.is_some() {
-            return;
-        }
-        if self.till.borrow().carts.iter().any(|c| !c.lines.is_empty()) {
-            return win.set_notice("Finish or clear all three carts before ending the shift.".into());
-        }
-        self.close_results(win);
-        self.ask(win, Ask::EndShift, "auth", "End this shift?", "A supervisor or manager must sign in.", "");
     }
 
     /// Closes the shift as `by`, then whoever Setup says counts the drawer.
@@ -391,6 +399,7 @@ impl Env {
         win.set_pay_change("".into());
         win.set_pay_error("".into());
         win.set_notice("".into());
+        self.pay_preview(win);
         win.set_paying(true);
     }
 
@@ -406,9 +415,11 @@ impl Env {
         let t = self.till.borrow();
         let total = t.carts[t.active].totals(t.gct_rate, &t.levels, &today()).total;
         let text = match settle(Self::method(win), total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol) {
-            Ok(tender) if Self::method(win) != PayMethod::Card => format!("Change  {}", format_money(tender.change, &t.symbol)),
+            Ok(tender) if Self::method(win) != PayMethod::Card => format_money(tender.change, &t.symbol),
             _ => String::new(),
         };
+        let ready = settle(Self::method(win), total, &win.get_pay_cash(), &win.get_pay_card(), &t.symbol).is_ok();
+        win.set_pay_ready(ready);
         win.set_pay_change(text.into());
         win.set_pay_error("".into());
     }
@@ -433,7 +444,7 @@ impl Env {
                 .map(|l| {
                     let a = l.amounts(t.gct_rate, &t.levels, &today);
                     SaleLine {
-                        product_id: l.item.id,
+                        product_id: l.item.id.max(0), // 0: a misc item
                         barcode: l.item.barcode.clone(),
                         name: l.item.line_name(),
                         qty: l.qty,
@@ -470,7 +481,7 @@ impl Env {
             problems.push("the session's running total was not updated");
         }
         if self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false) {
-            let sold: Vec<(i64, f64)> = sale.lines.iter().map(|l| (l.product_id, l.qty)).collect();
+            let sold: Vec<(i64, f64)> = sale.lines.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.qty)).collect();
             if self.ctx.products.take_sold(&sold).is_err() {
                 problems.push("stock levels were not updated");
             }
@@ -588,10 +599,58 @@ impl Env {
         win.set_ask(kind.into());
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn weigh(&self, win: &TillWindow, what: Ask, name: &str, unit: &str, price: i64, typed: &str, confirm: &str) {
+        let per = format!("{} per {unit}", format_money(price, &self.till.borrow().symbol));
+        self.ask(win, what, "weigh", name, &per, typed);
+        win.set_ask_unit(unit.into());
+        win.set_ask_ok_text(confirm.into());
+        win.set_ask_cancel_text("Cancel (Esc)".into());
+        self.weigh_preview(win);
+    }
+
+    /// The product the weigh box is for: its unit and price.
+    fn weighing(&self) -> Option<(String, i64, bool)> {
+        let t = self.till.borrow();
+        let item = match t.ask.as_ref()? {
+            Ask::Weigh(item) => item,
+            Ask::Qty(i) => &t.carts[t.active].lines.get(*i)?.item,
+            _ => return None,
+        };
+        Some((item.unit.clone(), item.price_cents, item.gct)).filter(|w| !w.0.is_empty())
+    }
+
+    /// The typed weight in the product's own unit, if it is usable.
+    fn weight(win: &TillWindow, unit: &str) -> Option<f64> {
+        // the upper limit also stops a scanned barcode being taken as a weight
+        let typed = parse_decimal_qty(&win.get_ask_value()).filter(|q| *q > 0.0 && *q <= 999.999)?;
+        Some(pos_core::convert_weight(typed, &win.get_ask_unit(), unit)).filter(|w| *w > 0.0)
+    }
+
+    fn weigh_preview(&self, win: &TillWindow) {
+        let Some((unit, price, gct)) = self.weighing() else { return };
+        let text = match Self::weight(win, &unit) {
+            Some(w) => {
+                let converted = if win.get_ask_unit() == unit.as_str() { String::new() } else { format!("{} {unit}  \u{b7}  ", fmt_qty(w)) };
+                let total = format_money((price as f64 * w).round() as i64, &self.till.borrow().symbol);
+                format!("{converted}Total: {total}{}", if gct { "  + GCT" } else { "" })
+            }
+            None => "Total: \u{2014}".into(),
+        };
+        win.set_ask_total(text.into());
+        win.set_ask_error("".into());
+    }
+
     fn close_ask(&self, win: &TillWindow) {
         self.till.borrow_mut().ask = None;
         win.set_ask_value("".into()); // never leave a password behind
         win.set_ask("".into());
+    }
+
+    /// The same sign-in check as the login screen, for a supervisor or manager.
+    fn approves(&self, user: &str, password: &str) -> bool {
+        let user = pos_core::AuthService::new(self.ctx.users.clone()).and_then(|a| a.login(user, password));
+        matches!(user, Ok(User { role: Role::Supervisor | Role::Manager, .. }))
     }
 
     fn removal(&self, win: &TillWindow, what: Removal) {
@@ -634,9 +693,19 @@ impl Env {
     /// OK on the box. Returns true when the till should log out.
     fn ok(&self, win: &TillWindow) -> bool {
         let Some(ask) = self.till.borrow_mut().ask.take() else { return false };
+        let weighed = if win.get_ask() == "weigh" {
+            self.till.borrow_mut().ask = Some(ask);
+            let unit = self.weighing().map(|w| w.0).unwrap_or_default();
+            let weight = Self::weight(win, &unit);
+            let Some(ask) = self.till.borrow_mut().ask.take() else { return false };
+            (ask, weight)
+        } else {
+            (ask, None)
+        };
+        let (ask, weighed) = weighed;
         match ask {
             Ask::Weigh(_) | Ask::Qty(_) => {
-                let typed = parse_decimal_qty(&win.get_ask_value()).map(pos_core::clean_qty);
+                let typed = if win.get_ask() == "weigh" { weighed } else { parse_decimal_qty(&win.get_ask_value()).map(pos_core::clean_qty) };
                 let Some(qty) = typed.filter(|q| *q > 0.0 && *q <= 9999.0) else {
                     self.till.borrow_mut().ask = Some(ask);
                     win.set_ask_error("Enter a number above 0, like 2 or 1.5.".into());
@@ -658,10 +727,7 @@ impl Env {
                 }
             }
             Ask::Remove(what) => {
-                // the same sign-in check as the login screen
-                let user = pos_core::AuthService::new(self.ctx.users.clone())
-                    .and_then(|a| a.login(&win.get_ask_user(), &win.get_ask_value()));
-                if matches!(user, Ok(User { role: Role::Supervisor | Role::Manager, .. })) {
+                if self.approves(&win.get_ask_user(), &win.get_ask_value()) {
                     self.close_ask(win);
                     self.remove_now(win, what);
                 } else {
@@ -696,12 +762,37 @@ impl Env {
                     }
                 }
             }
-            Ask::EndShift => {
+            Ask::OpenDrawer => {
                 self.till.borrow_mut().ask = Some(ask);
                 if let Some(by) = self.approver(win) {
-                    if let Err(e) = self.end_shift(win, &by) {
-                        win.set_ask_error(e.into());
+                    self.open_drawer(win, &by);
+                }
+            }
+            Ask::Supervisor => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Some(by) = self.approver(win) {
+                    self.till.borrow_mut().boss = Some(by);
+                    self.show_menu(win, None);
+                }
+            }
+            Ask::Menu => self.menu_close(win),
+            Ask::Cash(kind) => {
+                self.till.borrow_mut().ask = Some(ask);
+                if let Err(e) = self.save_cash(win, kind) {
+                    win.set_ask_error(e.into());
+                }
+            }
+            Ask::ConfirmEnd => {
+                self.till.borrow_mut().ask = Some(ask);
+                let by = self.till.borrow_mut().boss.take();
+                self.idle.stop();
+                match by {
+                    Some(by) => {
+                        if let Err(e) = self.end_shift(win, &by) {
+                            win.set_ask_error(e.into());
+                        }
                     }
+                    None => self.close_ask(win),
                 }
             }
             Ask::CashierCount(session) => {
@@ -743,6 +834,15 @@ impl Env {
     /// Cancel, Escape, or the box's second button. Returns true when the till should log out.
     fn cancel(&self, win: &TillWindow) -> bool {
         // the shift is already closed by the time these show: leaving them logs out
+        // a box opened from the Supervisor menu goes back to it
+        if matches!(self.till.borrow().ask, Some(Ask::Cash(_) | Ask::ConfirmEnd)) {
+            self.show_menu(win, None);
+            return false;
+        }
+        if matches!(self.till.borrow().ask, Some(Ask::Menu)) {
+            self.menu_close(win);
+            return false;
+        }
         let over = matches!(self.till.borrow().ask, Some(Ask::CashierCount(_) | Ask::ConfirmCount(_) | Ask::Count(..) | Ask::Done));
         self.close_ask(win);
         over
@@ -770,6 +870,8 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         })
         .collect();
     win.set_keys(ModelRc::new(VecModel::from(keys)));
+    win.set_gct_label(format!("GCT ({:.2}%)", cfg.get_float("gct_rate", 0.165).unwrap_or(0.165) * 100.0).into());
+    win.set_symbol(symbol.as_str().into());
     win.set_cashier(user.full_name.as_str().into());
     win.set_qty_edit(flag("allow_cart_qty_edit"));
     let quick_cash = pos_core::CheckoutAppearance::load(&**cfg).map(|c| c.quick_amounts).unwrap_or_default();
@@ -782,6 +884,8 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         session: 0,
         quick_cash,
         last_receipt: None,
+        price_found: Vec::new(),
+        checked: None,
         carts: Default::default(),
         active: 0,
         mode: SearchMode::default(),
@@ -789,6 +893,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         selected: None,
         quick,
         ask: None,
+        boss: None,
         gct_rate: cfg.get_float("gct_rate", 0.165).unwrap_or(0.165),
         levels: ctx.products.discount_levels().unwrap_or_default(),
         symbol,
@@ -810,7 +915,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         });
     });
     let printer = Rc::new(PrintService::start(ctx.printers.clone(), on_event));
-    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer };
+    let env = Env { win: win.as_weak(), ctx: ctx.clone(), till: Rc::new(RefCell::new(till)), printer, idle: Rc::default() };
     env.show(&win);
     // a shift starts at sign-in, as in Python (checkout checks again)
     if let Ok(session) = env.shift() {
@@ -874,7 +979,14 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             t.carts[t.active].lines.get(i as usize).map(|l| (l.item.name.clone(), fmt_qty(l.qty)))
         };
         if let Some((name, qty)) = line {
-            e.ask(w, Ask::Qty(i as usize), "qty", &format!("Quantity of {name}"), "", &qty);
+            let weighed = {
+                let t = e.till.borrow();
+                t.carts[t.active].lines.get(i as usize).filter(|l| !l.item.unit.is_empty()).map(|l| (l.item.unit.clone(), l.item.price_cents))
+            };
+            match weighed {
+                Some((unit, price)) => e.weigh(w, Ask::Qty(i as usize), &name, &unit, price, &qty, "Update (Enter)"),
+                None => e.ask(w, Ask::Qty(i as usize), "qty", &format!("Quantity of {name}"), "", &qty),
+            }
         }
     });
     on!(on_remove, |e, w, i| e.removal(w, Removal::Line(i as usize)));
@@ -907,8 +1019,24 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
             }
         }
     });
-    on!(on_end_shift, |e, w| e.end_shift_pressed(w));
+    on!(on_open_drawer, |e, w| e.open_drawer_pressed(w));
+    on!(on_supervisor, |e, w| e.supervisor_pressed(w));
+    on!(on_menu_choose, |e, w, what| e.menu_choose(w, what));
+    on!(on_menu_close, |e, w| e.menu_close(w));
     on!(on_ask_other, |e, w| e.change_float(w));
+    on!(on_ask_value_changed, |e, w| e.weigh_preview(w));
+    on!(on_open_misc, |e, w| e.open_misc(w));
+    on!(on_misc_changed, |e, w| e.misc_preview(w));
+    on!(on_misc_add, |e, w| e.misc_add(w));
+    on!(on_open_price, |e, w| e.open_price(w));
+    on!(on_price_edited, |e, w| e.price_edited(w));
+    on!(on_price_move, |e, w, step| e.price_move(w, step));
+    on!(on_price_pick, |e, w, i| e.price_pick(w, i));
+    on!(on_price_add, |e, w| e.price_add(w));
+    on!(on_open_remove, |e, w| e.open_remove(w));
+    on!(on_remove_toggle, |e, w, i| e.remove_toggle(w, i));
+    on!(on_remove_confirm, |e, w| e.remove_confirm(w));
+    on!(on_close_tool, |e, w| e.close_tool(w));
 
     let logout = Rc::new(logout);
     {

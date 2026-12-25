@@ -46,7 +46,9 @@ CREATE INDEX IF NOT EXISTS idx_items_receipt    ON receipt_items(receipt_id);
 ";
 
 pub struct SalesDb {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
+    /// The first Python tables want a product on every line: a misc item is stored as 0 there.
+    product_required: bool,
 }
 
 impl SalesDb {
@@ -69,7 +71,10 @@ impl SalesDb {
                 conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
             }
         }
-        Ok(Self { conn: Mutex::new(conn) })
+        let product_required = conn
+            .query_row("SELECT \"notnull\" FROM pragma_table_info('receipt_items') WHERE name = 'product_id'", [], |r| r.get::<_, bool>(0))
+            .map_err(storage)?;
+        Ok(Self { conn: Mutex::new(conn), product_required })
     }
 }
 
@@ -104,7 +109,7 @@ impl SalesRepository for SalesDb {
                 "INSERT INTO receipt_items (receipt_id, product_id, barcode, product_name, quantity, unit_price,
                                             discount_amount, gct_amount, line_total, unit)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![id, l.product_id, l.barcode, l.name, l.qty, dollars(l.unit_price), dollars(l.discount), dollars(l.gct), dollars(l.total), l.unit],
+                params![id, Some(l.product_id).filter(|p| *p > 0 || self.product_required), l.barcode, l.name, l.qty, dollars(l.unit_price), dollars(l.discount), dollars(l.gct), dollars(l.total), l.unit],
             )
             .map_err(storage)?;
         }
@@ -244,7 +249,7 @@ mod tests {
         let sale = NewSale {
             user_id: 1,
             session_id: 1,
-            lines: vec![line],
+            lines: vec![line.clone(), pos_core::SaleLine { product_id: 0, barcode: "MISC".into(), ..line }],
             subtotal: 37200,
             gct: 0,
             discount: 0,

@@ -74,6 +74,8 @@ export component Field inherits Rectangle {
     in property <float> ui-scale: 1.0;
     callback accepted();
     callback edited(string);
+    in property <length> text-size: 13px * root.ui-scale;
+    in property <bool> align-right: false;
     out property <bool> focused: input.has-focus;
     property <bool> revealed: false;
     // Bump this number to move the keyboard focus into the field (works across `if` blocks).
@@ -100,7 +102,8 @@ export component Field inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 vertical-alignment: center;
-                font-size: 13px * root.ui-scale;
+                font-size: root.text-size;
+                horizontal-alignment: root.align-right ? right : left;
                 color: Theme.text;
                 enabled: root.active;
                 input-type: (root.secret && !root.revealed) ? InputType.password : InputType.text;
@@ -115,10 +118,10 @@ export component Field inherits Rectangle {
             if input.text == "" : Text {
                 x: 0px;
                 width: parent.width;
-                horizontal-alignment: left;
+                horizontal-alignment: root.align-right ? right : left;
                 text: root.placeholder;
                 color: #A9A69D;
-                font-size: 13px * root.ui-scale;
+                font-size: root.text-size;
                 vertical-alignment: center;
             }
         }
