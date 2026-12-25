@@ -369,24 +369,38 @@ fn item_cells(item: &SaleItem, currency: &str) -> [String; 4] {
     [format!("{}{}", fmt_qty(item.quantity), item.unit.as_deref().unwrap_or("")), cur(item.unit_price, currency), cur(item.gct_amount, currency), cur(item.line_total, currency)]
 }
 
-/// Does every value (and its column header) fit its column with a space in front of it?
-fn values_fit(cells: &[[String; 4]], widths: [usize; 4]) -> bool {
-    for (col, (head, width)) in ["Qty", "Price", "GCT", "Total"].iter().zip(widths).enumerate() {
-        let longest = cells.iter().map(|c| len(&c[col])).chain(std::iter::once(len(head))).max().unwrap_or(0);
-        if longest + 1 > width {
-            return false;
-        }
+/// Column widths for the Qty / Price / GCT / Total table, or None if it can't fit the paper.
+///
+/// The usual fixed columns are kept when every value fits them with a space in front. A longer value
+/// (a weight such as 4.765lb, a large amount) widens its own column, taking room from the others.
+fn table_widths(cells: &[[String; 4]], width: usize) -> Option<[usize; 4]> {
+    let (qty, price, gct, total) = item_value_cols(width);
+    let usual = [qty, price, gct, total];
+    let need: [usize; 4] = std::array::from_fn(|col| {
+        cells.iter().map(|c| len(&c[col])).chain([len(["Qty", "Price", "GCT", "Total"][col])]).max().unwrap_or(0) + 1
+    });
+    if need.iter().zip(usual).all(|(n, u)| *n <= u) {
+        return Some(usual);
     }
-    true
+    let needed: usize = need.iter().sum();
+    let spare = width.checked_sub(needed)?;
+    let qty_w = need[0].max(usual[0].min(need[0] + spare));
+    let spare = width - needed - (qty_w - need[0]);
+    let share = spare / 3;
+    Some([qty_w, need[1] + share, need[2] + share, need[3] + spare - 2 * share])
 }
 
 fn items_section(items: &[SaleItem], currency: &str, w: usize) -> Vec<Line> {
-    let (qty_w, price_w, gct_w, total_w) = item_value_cols(w);
     let cells: Vec<[String; 4]> = items.iter().map(|i| item_cells(i, currency)).collect();
-    let table = values_fit(&cells, [qty_w, price_w, gct_w, total_w]);
+    let widths = table_widths(&cells, w);
+    let table = widths.is_some();
+    let (usual_qty_w, ..) = item_value_cols(w);
+    let [qty_w, price_w, gct_w, total_w] = widths.unwrap_or([usual_qty_w, 0, 0, 0]);
+    // a widened Qty column grows to the right, so "Qty" and short quantities stay where they were
+    let qty_cell = |text: &str| format!("{:<qty_w$}", format!("{text:>usual_qty_w$}"));
     let mut lines = Vec::new();
     if table {
-        lines.push(normal(format!("{:>qty_w$}{:>price_w$}{:>gct_w$}{:>total_w$}", "Qty", "Price", "GCT", "Total")));
+        lines.push(normal(format!("{}{:>price_w$}{:>gct_w$}{:>total_w$}", qty_cell("Qty"), "Price", "GCT", "Total")));
     } else {
         lines.push(normal(right("  Qty x Price", "Total", w)));
     }
@@ -396,7 +410,7 @@ fn items_section(items: &[SaleItem], currency: &str, w: usize) -> Vec<Line> {
             lines.push(normal(l));
         }
         if table {
-            lines.push(normal(format!("{qty:>qty_w$}{price:>price_w$}{gct:>gct_w$}{total:>total_w$}")));
+            lines.push(normal(format!("{}{price:>price_w$}{gct:>gct_w$}{total:>total_w$}", qty_cell(qty))));
         } else {
             let left = format!("  {qty} x {price}");
             if len(&left) + 1 + len(total) <= w {
@@ -1094,5 +1108,40 @@ mod tests {
         assert_eq!(cur(-4.5, "$"), "-$4.50");
         assert_eq!(cur(0.0, "$"), "$0.00");
         assert_eq!(cur(999.999, "$"), "$1,000.00");
+    }
+
+    fn sold(name: &str, qty: f64, unit: Option<&str>, price: f64, gct: f64, total: f64) -> SaleItem {
+        SaleItem { product_name: name.into(), quantity: qty, unit: unit.map(Into::into), unit_price: price, gct_amount: gct, line_total: total, ..Default::default() }
+    }
+
+    fn rows(items: &[SaleItem], width: usize) -> Vec<String> {
+        items_section(items, "$", width).into_iter().map(|l| l.text).collect()
+    }
+
+    #[test]
+    fn weights_and_cases_stay_in_the_table() {
+        let items = [sold("FLOUR POUND [SINGLE]", 42.531, Some("lb"), 80.0, 0.0, 3164.23), sold("1 C/S COOL FRUIT 24X200ML [CASE x24]", 3.0, None, 1050.62, 520.05, 3671.91)];
+        for width in [38, 40, 42, 48] {
+            let r = rows(&items, width);
+            assert_eq!(r[0].split_whitespace().collect::<Vec<_>>(), ["Qty", "Price", "GCT", "Total"], "{width}");
+            let values: Vec<&String> = r.iter().filter(|l| l.contains('$')).collect();
+            assert_eq!(values[0].split_whitespace().collect::<Vec<_>>(), ["42.531lb", "$80.00", "$0.00", "$3,164.23"]);
+            assert!(values.iter().all(|l| len(l) == width), "columns end at the paper edge: {values:?}");
+        }
+    }
+
+    /// The hash is of Python's `_items_section` output for the same receipts and widths.
+    #[test]
+    fn the_item_block_is_pythons() {
+        use sha2::{Digest, Sha256};
+        let sets = [
+            vec![sold("FLOUR POUND [SINGLE]", 42.531, Some("lb"), 80.0, 0.0, 3164.23), sold("1 C/S COOL FRUIT 24X200ML [CASE x24]", 3.0, None, 1050.62, 520.05, 3671.91)],
+            vec![sold("THING", 3.0, None, 100.0, 49.5, 337.5)],
+            vec![sold("THING", 1234.567, Some("lb"), 123456.78, 99999.99, 9999999.99)],
+            vec![sold("THING", 4.765, Some("lb"), 80.0, 0.0, 381.2)],
+        ];
+        let out: Vec<String> = sets.iter().flat_map(|items| [24, 32, 38, 40, 42, 48].into_iter().flat_map(|w| rows(items, w))).collect();
+        let hash: String = Sha256::digest(out.join("\n").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hash, "2ed9b15519d569d373b9d8936cfd3642e63dcd6c987e49638e87f1e341dccf64");
     }
 }
