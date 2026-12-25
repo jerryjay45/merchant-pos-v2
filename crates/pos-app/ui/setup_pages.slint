@@ -43,8 +43,8 @@ export global CheckoutState {
 }
 
 export global DrawerState {
-    in-out property <bool> enabled;
-    in-out property <bool> count;
+    /// 0 nobody, 1 cashier, 2 supervisor or manager
+    in-out property <int> count-by;
     in-out property <string> float;
     in-out property <string> status;
     in-out property <bool> status-ok;
@@ -276,47 +276,35 @@ export component DrawerPage inherits SettingsShell {
     status-ok: DrawerState.status-ok;
     save => { DrawerState.save(); }
 
-    Rectangle {
-        background: Theme.warm-white;
-        border-radius: 8px;
-        border-width: 1px;
-        border-color: Theme.border;
-        height: drawer-box.preferred-height;
-        drawer-box := VerticalLayout {
-            padding: 14px;
-            spacing: 10px;
-            ToggleBlock {
-                label: "Track the cash drawer (opening float, counted cash and variance)";
-                hint: "When on, every new session starts with the standard float. A supervisor or manager counts the drawer when the session closes, and the Reports tab and the Z-report show expected cash, counted cash and the variance. When off, none of this appears anywhere.";
-                checked <=> DrawerState.enabled;
-                toggled => { DrawerState.edited(); }
-            }
-            ToggleBlock {
-                label: "Count the drawer when a session closes";
-                hint: "When on, closing a session asks for the counted cash, and the report shows the variance (over or short). Turn it off to keep the float, paid-outs and expected cash without ever counting: nothing shows as \"count pending\" and no variance is calculated. A count that was already saved is kept.";
-                enabled: DrawerState.enabled;
-                checked <=> DrawerState.count;
-                toggled => { DrawerState.edited(); }
+    FormRow {
+        label: "Counted by";
+        hint: "Who counts the drawer when a shift ends. A cashier counts without seeing the expected cash, then a supervisor or manager confirms or corrects it.";
+        HorizontalLayout {
+            alignment: start;
+            Select {
+                width: 260px;
+                options: ["Nobody", "Cashier (supervisor confirms)", "Supervisor or manager"];
+                index <=> DrawerState.count-by;
+                selected(i) => { DrawerState.edited(); }
             }
         }
     }
     FormRow {
         label: "Standard float";
-        hint: "The cash every session starts with. Sessions that open automatically at login use it. Each session keeps the amount it opened with, so changing this never alters old sessions.";
+        hint: "The cash every session starts with; 0 means no float. Sessions that open automatically at login use it. Each session keeps the amount it opened with, so changing this never alters old sessions.";
         HorizontalLayout {
             alignment: start;
             Field {
                 width: 160px;
                 text <=> DrawerState.float;
                 placeholder: "0.00";
-                active: DrawerState.enabled;
                 edited(t) => { DrawerState.edited(); }
                 accepted => { DrawerState.save(); }
             }
         }
     }
     Hint {
-        text: "For one shift that needs a different amount, a supervisor or manager can change that session's float from the Cash button on the Reports tab, or enter it when opening the session by hand. Only a manager can correct a count once it is saved.";
+        text: "For one shift that needs a different amount, a supervisor or manager can change that session's float at the till: choose Call supervisor when it asks the cashier to check the float.";
     }
 }
 

@@ -1362,17 +1362,16 @@ mod ui_tests {
         // cash drawer
         win.invoke_page_selected("cashdrawer".into());
         let d = win.global::<DrawerState>();
-        assert!(!d.get_enabled() && d.get_count() && d.get_float().to_string() == "0.00");
+        assert!(d.get_count_by() == 0 && d.get_float().to_string() == "0.00");
         d.set_float("abc".into());
         d.invoke_save();
         assert_eq!(d.get_status().to_string(), "Enter the standard float as an amount, like 50.00.");
-        d.set_enabled(true);
-        d.set_count(false);
+        d.set_count_by(1);
         d.set_float("75.5".into());
         d.invoke_save();
         assert!(d.get_status().starts_with("✓  Cash drawer settings saved."));
         assert_eq!(d.get_float().to_string(), "75.50");
-        for (k, v) in [("cash_drawer_enabled", "1"), ("cash_drawer_float", "75.50"), ("cash_drawer_count_enabled", "0")] {
+        for (k, v) in [("cash_drawer_count_by", "cashier"), ("cash_drawer_float", "75.50")] {
             assert_eq!(ctx.config.get(k).unwrap().as_deref(), Some(v), "{k}");
         }
         // permissions
@@ -1813,10 +1812,107 @@ mod ui_tests {
         assert!(jobs[0].1.windows(13).any(|w| w == b"KITCHEN ORDER"));
     }
 
+    fn a_shift_from_float_check_to_confirmed_count() {
+        use pos_core::{DrawerRepository, ShiftRepository};
+        init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
+        });
+        ctx.products.save(None, &pw("111", "COLA 2L", 100, 300), None, 0.1).unwrap();
+        ctx.products.save(None, &pw("222", "COLA CHERRY 2L", 100, 400), None, 0.1).unwrap();
+        let mut flour = pw("333", "FLOUR", 100, 8000);
+        flour.sold_by = pos_core::quantity::SoldBy::from_index(1);
+        flour.gct = false;
+        ctx.products.save(None, &flour, None, 0.1).unwrap();
+        {
+            use pos_core::QuickKeyRepository;
+            let mut ids = vec![None; pos_core::QUICK_KEY_SLOTS];
+            ids[0] = Some(1);
+            ctx.config.save_quick_key_ids(&ids).unwrap();
+        }
+        let user = User { id: 1, full_name: "C".into(), username: "c".into(), role: Role::Cashier, is_active: true };
+        use pos_core::ConfigRepository;
+        ctx.config.set("require_remove_auth", "1").unwrap();
+        ctx.config.set("allow_cart_qty_edit", "1").unwrap();
+        let hash = pos_core::new_password_hash("secret").unwrap();
+        {
+            use pos_core::user_admin::UserAdminRepository;
+            ctx.users.add_user("Boss", "boss", &hash, Role::Manager, true).unwrap();
+            ctx.users.add_user("Till", "till", &hash, Role::Cashier, true).unwrap();
+        }
+        ctx.config.set("cash_drawer_count_by", "cashier").unwrap();
+        ctx.config.set("cash_drawer_float", "500.00").unwrap();
+        let users = ctx.users.clone();
+        let out = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = out.clone();
+        let win = crate::till::open(&user, ctx, move || flag.set(true)).unwrap();
+
+        // the float is asked about at sign-in, and a scan behind the box does nothing
+        assert_eq!(win.get_ask().to_string(), "float");
+        assert!(win.get_ask_note().contains("500.00"), "{}", win.get_ask_note());
+        win.set_search("111".into());
+        win.invoke_search_enter();
+        assert_eq!(win.get_lines().row_count(), 0);
+        win.set_search("".into());
+
+        // the drawer really holds 450: a supervisor signs in and says so
+        win.invoke_ask_other();
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("WRONG".into());
+        win.set_ask_amount("450".into());
+        win.invoke_ask_ok();
+        assert!(win.get_ask_error().contains("supervisor"), "{}", win.get_ask_error());
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_ask().to_string(), "", "{}", win.get_ask_error());
+        let session = users.open_shift(user.id).unwrap().unwrap();
+        assert_eq!(users.shift_state(session).unwrap().float, Some(45_000));
+
+        win.set_search("111".into());
+        win.invoke_search_enter();
+        win.invoke_end_shift();
+        assert_eq!(win.get_ask().to_string(), "", "not with goods in a cart");
+        win.invoke_checkout();
+        win.set_pay_cash("10".into());
+        win.invoke_pay_confirm();
+        assert!(!win.get_paying(), "{}", win.get_pay_error());
+
+        win.invoke_end_shift();
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        // blind: the cashier sees nothing about what should be there
+        assert_eq!((win.get_ask().to_string(), win.get_ask_amount().to_string()), ("count".to_string(), String::new()));
+        assert!(!win.get_ask_note().contains('$'), "{}", win.get_ask_note());
+        assert!(!users.shift_state(session).unwrap().open);
+        win.invoke_ask_ok();
+        assert!(!win.get_ask_error().is_empty(), "a blank is not a count of 0");
+        win.set_ask_amount("450".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_ask().to_string(), "count-confirm");
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        // 450 float + 3.49 cash sale (3.00 and GCT)
+        let note = win.get_ask_note().to_string();
+        assert!(note.contains("Expected: $453.49") && note.contains("SHORT by $3.49"), "{note}");
+        assert!(!out.get());
+        win.invoke_ask_ok();
+        assert!(out.get(), "OK logs out");
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("a_shift_from_float_check_to_confirmed_count", a_shift_from_float_check_to_confirmed_count),
             ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),
             ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),

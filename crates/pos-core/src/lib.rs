@@ -7,6 +7,7 @@ pub mod sale;
 pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};
 pub mod calibration;
 pub mod logo;
+pub mod shift;
 pub mod setup_io;
 pub mod receipt_settings;
 pub mod auth;
@@ -84,3 +85,4 @@ pub use stock::{
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
 };
 pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};
+pub use shift::{parse_cash, CountBy, DrawerRepository, Shift, ShiftCash, ShiftTakings, TakingsRepository};
