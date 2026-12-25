@@ -63,9 +63,11 @@ impl SalesDb {
         // the sales record: a committed sale must survive a power cut
         conn.execute_batch("PRAGMA synchronous=FULL;").map_err(storage)?;
         conn.execute_batch(SCHEMA).map_err(storage)?;
-        let has_unit = conn.prepare("SELECT unit FROM receipt_items LIMIT 0").is_ok();
-        if !has_unit {
-            conn.execute("ALTER TABLE receipt_items ADD COLUMN unit TEXT DEFAULT NULL", []).map_err(storage)?;
+        // columns added since the first version: the same upgrades as Python's init_db
+        for (table, column, ddl) in [("receipts", "gct_rate", "REAL DEFAULT NULL"), ("receipt_items", "unit", "TEXT DEFAULT NULL")] {
+            if conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0")).is_err() {
+                conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
+            }
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -90,8 +92,8 @@ impl SalesRepository for SalesDb {
         let number = format!("{prefix}{next:04}");
         tx.execute(
             "INSERT INTO receipts (receipt_number, user_id, session_id, subtotal, gct_amount, discount_amount, total,
-                                   payment_method, cash_tendered, card_amount, change_given, gct_rate)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                                   payment_method, cash_tendered, card_amount, change_given, gct_rate, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12, datetime('now', 'localtime'))",
             params![number, s.user_id, s.session_id, dollars(s.subtotal), dollars(s.gct), dollars(s.discount), dollars(s.total),
                     s.method.key(), s.tender.cash.map(dollars), s.tender.card.map(dollars), dollars(s.tender.change), s.gct_rate],
         )
@@ -179,5 +181,50 @@ impl SaleStock for ProductsDb {
             take(&tx, *id, clean_qty(*qty)).map_err(storage)?;
         }
         tx.commit().map_err(storage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pos_core::{PayMethod, Tender};
+
+    use super::*;
+
+    #[test]
+    fn a_sale_saves_into_a_database_made_by_the_first_python_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("old_checkout_schema.sql")).unwrap();
+        let db = SalesDb::init(conn).unwrap();
+        let line = pos_core::SaleLine {
+            product_id: 1,
+            barcode: "1".into(),
+            name: "FLOUR".into(),
+            qty: 4.65,
+            unit: Some("lb".into()),
+            unit_price: 8000,
+            discount: 0,
+            gct: 0,
+            total: 37200,
+        };
+        let sale = NewSale {
+            user_id: 1,
+            session_id: 1,
+            lines: vec![line],
+            subtotal: 37200,
+            gct: 0,
+            discount: 0,
+            total: 37200,
+            method: PayMethod::Cash,
+            tender: Tender { cash: Some(40000), card: None, change: 2800 },
+            gct_rate: 0.165,
+        };
+        let saved = db.save_sale(&sale, "T01").unwrap();
+        let local: bool = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT ABS(strftime('%s', ?1) - strftime('%s', 'now', 'localtime')) < 60", [&saved.created_at], |r| r.get(0))
+            .unwrap();
+        assert!(local && saved.number == "T01-0001");
     }
 }

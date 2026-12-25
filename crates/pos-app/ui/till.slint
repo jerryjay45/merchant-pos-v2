@@ -1,7 +1,7 @@
 // The cashier screen (ui/cashier/cashier_window.py): quick keys, search, cart and totals.
-import { CheckBox, ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { AmberButton, Field } from "widgets.slint";
+import { AmberButton, CheckRow, Field } from "widgets.slint";
 
 export struct TillLine { name: string, qty: string, price: string, discount: string, gct: string, total: string }
 export struct TillKey { label: string, price: string }
@@ -100,7 +100,11 @@ export component TillWindow inherits Window {
     public function focus-search() { search-box.focus-input(); }
 
     changed ask => { if root.ask == "" { search-box.focus-input(); } }
-    init => { search-box.focus-input(); }
+    init => {
+        // light widgets (scroll bars) whatever the desktop theme, like the other windows
+        Palette.color-scheme = ColorScheme.light;
+        search-box.focus-input();
+    }
 
     property <[color]> cart-colors: [Theme.accent, #3B82C4, #2F9E62];
 
@@ -354,7 +358,11 @@ export component TillWindow inherits Window {
                 }
                 if root.pay-change != "" : Text { text: root.pay-change; font-size: 18px; font-weight: 800; color: Theme.green; horizontal-alignment: center; }
                 if root.pay-error != "" : Text { text: root.pay-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
-                CheckBox { text: "Print receipt   (Ctrl+P)"; enabled: !root.pay-print-locked; checked <=> root.pay-print; }
+                CheckRow {
+                    text: root.pay-print-locked ? "Print receipt   (set by your supervisor)" : "Print receipt   (Ctrl+P)";
+                    enabled: !root.pay-print-locked;
+                    checked <=> root.pay-print;
+                }
                 HorizontalLayout {
                     spacing: 10px;
                     Btn { text: "Cancel"; clicked => { root.pay-cancel(); } }
