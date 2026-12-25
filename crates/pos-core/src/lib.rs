@@ -1,6 +1,14 @@
 //! Business logic for Merchant POS. No UI, no database driver in here:
 //! everything the UI needs goes through the types and traits in this crate.
 
+pub mod cart;
+pub use cart::{clean_scan, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
+pub mod sale;
+pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};
+pub mod calibration;
+pub mod logo;
+pub mod setup_io;
+pub mod receipt_settings;
 pub mod auth;
 pub mod case_pricing;
 pub mod catalog;
@@ -72,7 +80,7 @@ pub use catalog::{
 };
 pub use stock_settings::{parse_threshold, StockSettings, DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD};
 pub use stock::{
-    parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
+    amount_text, case_breakdown, cases_text, cases_word, parse_cases, whole_cases, CaseOf, Inside, parse_qty, stock_text, stock_words, History, HistoryRow, PoolRow, StockChange, StockFilter, StockLevel, StockRepository, StockRow, StockSummary,
     DEFAULT_LOW_STOCK, MAX_ADJUST, REASONS,
 };
 pub use quick_keys::{build_views, QuickKeyProduct, QuickKeyRepository, QuickKeyView, SLOTS as QUICK_KEY_SLOTS};

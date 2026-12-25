@@ -9,6 +9,5 @@ argon2.workspace = true
 password-hash.workspace = true
 sha2.workspace = true
 unicode-normalization = "0.1"
-
-[dev-dependencies]
+# the receipt setup export file
 serde_json = "1"

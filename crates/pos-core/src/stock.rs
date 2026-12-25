@@ -103,6 +103,73 @@ pub struct StockRow {
     pub unit: String,
     /// The variant group whose stock this product shares.
     pub shared_with: Option<String>,
+    /// Sizes of the cases drawing on this stock, smallest first.
+    pub sizes: Vec<f64>,
+    /// Set when this product is itself a case; `stock` is then the stock of what is inside.
+    pub case: Option<CaseOf>,
+}
+
+/// What a case holds: units per case, and whose stock it draws on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaseOf {
+    pub size: f64,
+    pub inside: Option<Inside>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inside {
+    Product(i64),
+    Pool(i64),
+}
+
+/// `3 cases + 10` for 82 in cases of 24 (`3 cases of 24 + 10` with `show_size`); "" when there is
+/// nothing to break down.
+pub fn case_breakdown(stock: f64, size: f64, unit: &str, show_size: bool) -> String {
+    if stock <= 0.0 || size <= 0.0 {
+        return String::new();
+    }
+    let cases = whole_cases(stock, size);
+    if cases == 0.0 {
+        return String::new();
+    }
+    let rest = clean_qty(stock - cases * size);
+    let mut text = cases_word(cases);
+    if show_size {
+        text += &format!(" of {}", fmt_qty(size));
+    }
+    if rest != 0.0 {
+        text += &format!(" + {}", with_unit(rest, unit));
+    }
+    text
+}
+
+/// Full cases that can be made from this much stock (below 0 when oversold).
+pub fn whole_cases(stock: f64, size: f64) -> f64 {
+    if size <= 0.0 { 0.0 } else { (stock / size * 1e6).round().div_euclid(1e6) }
+}
+
+/// `1 case`, `3 cases`.
+pub fn cases_word(cases: f64) -> String {
+    format!("{} case{}", fmt_qty(cases), if cases == 1.0 { "" } else { "s" })
+}
+
+/// `1 unit`, `72 units`, `37 lb`.
+pub fn amount_text(qty: f64, unit: &str) -> String {
+    if unit.is_empty() {
+        format!("{} unit{}", fmt_qty(qty), if qty == 1.0 { "" } else { "s" })
+    } else {
+        with_unit(qty, unit)
+    }
+}
+
+/// `3 cases × 24`, as the history records it.
+pub fn cases_text(cases: f64, size: f64, unit: &str) -> String {
+    format!("{} \u{d7} {}", cases_word(cases), with_unit(size, unit))
+}
+
+/// The number of cases typed: whole, at least 1.
+pub fn parse_cases(text: &str) -> Result<f64, String> {
+    parse_qty(text).ok().filter(|n| n.fract() == 0.0).ok_or_else(|| "Enter the number of cases as a whole number, like 3.".to_string())
 }
 
 /// A variant group and its shared stock.
@@ -113,6 +180,7 @@ pub struct PoolRow {
     pub stock: f64,
     /// "lb" or "kg" for a weighed group, "" otherwise.
     pub unit: String,
+    pub sizes: Vec<f64>,
 }
 
 /// What the alert bar above the lists is built from.
@@ -326,4 +394,16 @@ mod tests {
         let pools_only = StockSummary { pools_low: 3, pool_examples: vec!["X".into(), "Y".into()], ..Default::default() };
         assert_eq!(pools_only.alert_text(5).unwrap(), "Variant groups low: X, Y and 1 more");
     }
+
+    #[test]
+    fn stock_breaks_down_into_cases() {
+        assert_eq!(case_breakdown(82.0, 24.0, "", false), "3 cases + 10");
+        assert_eq!(case_breakdown(24.0, 24.0, "", true), "1 case of 24");
+        assert_eq!(case_breakdown(37.5, 12.0, "lb", false), "3 cases + 1.5 lb");
+        assert_eq!((case_breakdown(5.0, 24.0, "", false), case_breakdown(-30.0, 24.0, "", false)), (String::new(), String::new()));
+        assert_eq!((whole_cases(0.3, 0.1), whole_cases(-1.0, 24.0)), (3.0, -1.0));
+        assert_eq!(cases_text(3.0, 24.0, ""), "3 cases \u{d7} 24");
+        assert!(parse_cases("2.5").is_err() && parse_cases("0").is_err() && parse_cases("2") == Ok(2.0));
+    }
+
 }

@@ -5,6 +5,9 @@ edition.workspace = true
 
 [dependencies]
 pos-core = { path = "../pos-core" }
+# the receipt logo: reading picture files, and keeping the picture in the settings as text
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+base64 = "0.23"
 
 # the Windows print spooler (raw jobs), the only place that needs the OS API
 [target.'cfg(windows)'.dependencies]

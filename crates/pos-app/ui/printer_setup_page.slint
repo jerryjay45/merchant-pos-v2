@@ -57,7 +57,7 @@ component Labeled inherits VerticalLayout {
 }
 
 // A text box you can type in (any printer name) with a ▾ list of the installed printers and a refresh.
-component QueueField inherits VerticalLayout {
+export component QueueField inherits VerticalLayout {
     in-out property <string> text;
     in property <[string]> queues;
     in property <string> placeholder;

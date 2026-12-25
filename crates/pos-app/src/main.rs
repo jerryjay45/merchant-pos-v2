@@ -19,14 +19,18 @@ use slint::ComponentHandle;
 mod groups;
 mod item_groups;
 mod printer_setup;
+mod pickup_page;
 mod printing;
+mod receipt_page;
 mod setup_pages;
 mod stock_settings;
 mod users_page;
 mod stock;
 mod product_form;
+mod product_stock;
 mod quick_keys;
 mod supervisor;
+mod till;
 
 slint::include_modules!();
 
@@ -218,7 +222,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
     let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
     let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let ctx = Arc::new(supervisor::Ctx { config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
+    let sales = Arc::new(pos_db::SalesDb::open(dir.join("checkout.db"))?);
+    let receipts = dir.parent().map(|d| d.join("receipts"));
+    let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("add-user") {
@@ -318,18 +324,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 thread_local! {
     // The signed-in window must stay alive while it is shown. Replaced on the next sign-in.
+    static OPEN_TILL: std::cell::RefCell<Option<TillWindow>> = const { std::cell::RefCell::new(None) };
     static OPEN_WINDOW: std::cell::RefCell<Option<SupervisorWindow>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Opens the window for `user.role` and hides the login window; Logout brings the login back.
-/// Cashiers don't have a window yet (the cashier screen is the next big piece).
 fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
     println!("Signed in: {} ({})", user.full_name, user.role);
     win.set_username("".into());
     win.set_password("".into());
 
     if user.role == Role::Cashier {
-        win.set_info_text(format!("Signed in as {} (cashier). The cashier window comes next.", user.full_name).into());
+        let login = win.as_weak();
+        let shown = till::open(&user, ctx, move || {
+            if let Some(l) = login.upgrade() {
+                let _ = l.show();
+                l.invoke_focus_username();
+            }
+            OPEN_TILL.with(|w| {
+                if let Some(w) = w.borrow().as_ref() {
+                    let _ = w.hide();
+                }
+            });
+        })
+        .and_then(|till| {
+            till.window().set_maximized(true);
+            till.show()?;
+            let _ = win.hide();
+            OPEN_TILL.with(|w| *w.borrow_mut() = Some(till));
+            Ok(())
+        });
+        if let Err(e) = shown {
+            win.set_error_text(format!("Could not open the till: {e}").into());
+        }
         return;
     }
     let login = win.as_weak();
@@ -362,6 +389,7 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 mod ui_tests {
     use std::sync::Arc;
 
+    use slint::Model;
     use pos_core::{PackRole, ProductRepository, Role, User};
     use pos_db::{ConfigDb, ProductsDb, UsersDb};
 
@@ -373,6 +401,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
@@ -475,6 +505,244 @@ mod ui_tests {
         win.set_form_pk_barcode("E2".into());
         win.invoke_form_save();
         assert!(win.get_form_error().contains("whole number"), "{}", win.get_form_error());
+    }
+
+    fn edit_product_adds_and_removes_stock_by_units_cases_and_shared_group() {
+        use pos_core::{GroupKind, StockRepository};
+        let (win, ctx) = window();
+        let history = |id: i64| ctx.products.product_history(id, 20).unwrap().rows;
+        let stock = |id: i64| ctx.products.stock_of(id).unwrap().unwrap().stock;
+
+        // a new product has no stock box
+        win.invoke_add_product();
+        assert!(!win.get_form_stock_on());
+        win.invoke_form_cancel();
+
+        let single = ctx.products.save(None, &pw("S1", "COLA", 100, 150), None, 0.1).unwrap().id;
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_stock_on() && !win.get_form_stock_saved_case());
+        win.set_form_stock_qty("10".into());
+        win.invoke_form_stock_changed();
+        assert_eq!(win.get_form_stock_preview().to_string(), "Stock 0 \u{2192} 10 when added");
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(single), 10.0);
+        assert_eq!(win.get_form_stock_qty().to_string(), "", "a second click can't apply it twice");
+        win.invoke_form_stock_adjust(true);
+        assert!(!win.get_form_stock_feedback_ok());
+        win.set_form_stock_qty("2.5".into());
+        win.set_form_stock_reason_index(1);
+        win.invoke_form_stock_adjust(false);
+        assert_eq!(stock(single), 7.5);
+        assert_eq!(history(single).len(), 2);
+        // Cancel keeps the changes, and Save doesn't overwrite them
+        win.invoke_form_cancel();
+        win.invoke_edit_product(single as i32);
+        assert!(win.get_form_stock_current().starts_with("7.5"), "{}", win.get_form_stock_current());
+        win.invoke_form_save();
+        assert_eq!(stock(single), 7.5);
+
+        // a case changes the single inside, by number of cases
+        win.invoke_add_product();
+        win.set_form_barcode("C1".into());
+        win.set_form_name("COLA CASE".into());
+        win.set_form_cost("24.00".into());
+        win.set_form_case(true);
+        win.invoke_form_case_changed();
+        win.set_form_case_units("24".into());
+        win.set_form_sg_name("COLA CAN".into());
+        win.set_form_sg_barcode("S2".into());
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        let (case, can) = (id_of(&ctx, "C1"), id_of(&ctx, "S2"));
+        win.invoke_edit_product(case as i32);
+        assert!(win.get_form_stock_on() && win.get_form_stock_saved_case() && win.get_form_stock_linked());
+        win.set_form_stock_qty("1.5".into());
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(can), 0.0, "whole cases only");
+        win.set_form_stock_qty("3".into());
+        win.invoke_form_stock_adjust(true);
+        assert_eq!(stock(can), 72.0);
+        assert!(history(can)[0].reason.contains("3 cases \u{d7} 24"), "{}", history(can)[0].reason);
+        win.invoke_form_cancel();
+
+        // a variant-group member changes the whole group's stock, and says so
+        win.invoke_add_product();
+        win.set_form_barcode("V1".into());
+        win.set_form_name("DOVE".into());
+        win.set_form_cost("4.00".into());
+        win.invoke_form_pick_variant();
+        win.set_chooser_search("DOVES".into());
+        win.invoke_chooser_searched("DOVES".into());
+        win.invoke_chooser_create();
+        win.invoke_form_save();
+        assert_eq!(win.get_form_error().to_string(), "");
+        win.invoke_edit_product(id_of(&ctx, "V1") as i32);
+        assert!(win.get_form_stock_note().contains("whole group"), "{}", win.get_form_stock_note());
+        win.set_form_stock_qty("5".into());
+        win.invoke_form_stock_adjust(true);
+        let group = ctx.products.price_groups(GroupKind::Variant).unwrap()[0].id;
+        assert_eq!(ctx.products.pool_of(group).unwrap().unwrap().stock, 5.0);
+    }
+
+    fn the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing() {
+        use pos_core::{SalesRepository, StockRepository};
+        init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
+        });
+        ctx.products.save(None, &pw("111", "COLA 2L", 100, 300), None, 0.1).unwrap();
+        ctx.products.save(None, &pw("222", "COLA CHERRY 2L", 100, 400), None, 0.1).unwrap();
+        let mut flour = pw("333", "FLOUR", 100, 8000);
+        flour.sold_by = pos_core::quantity::SoldBy::from_index(1);
+        flour.gct = false;
+        ctx.products.save(None, &flour, None, 0.1).unwrap();
+        {
+            use pos_core::QuickKeyRepository;
+            let mut ids = vec![None; pos_core::QUICK_KEY_SLOTS];
+            ids[0] = Some(1);
+            ctx.config.save_quick_key_ids(&ids).unwrap();
+        }
+        let user = User { id: 1, full_name: "C".into(), username: "c".into(), role: Role::Cashier, is_active: true };
+        use pos_core::ConfigRepository;
+        ctx.config.set("require_remove_auth", "1").unwrap();
+        ctx.config.set("allow_cart_qty_edit", "1").unwrap();
+        let hash = pos_core::new_password_hash("secret").unwrap();
+        {
+            use pos_core::user_admin::UserAdminRepository;
+            ctx.users.add_user("Boss", "boss", &hash, Role::Manager, true).unwrap();
+            ctx.users.add_user("Till", "till", &hash, Role::Cashier, true).unwrap();
+        }
+        let ctx2 = ctx.clone();
+        let win = crate::till::open(&user, ctx, || {}).unwrap();
+        let scan = |text: &str| {
+            win.set_search(text.into());
+            win.invoke_search_enter();
+        };
+        scan("111");
+        win.set_qty("2".into());
+        scan("*111*");
+        assert_eq!(win.get_lines().row_count(), 1);
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "3");
+        // 3 x 3.00, GCT round(3.00 x .165) = 0.49 each
+        assert_eq!(win.get_total().to_string(), "$10.47");
+
+        // real key presses, with the cursor in the search box
+        let press = |key: slint::platform::Key| {
+            use slint::{platform::WindowEvent, ComponentHandle};
+            let text: slint::SharedString = key.into();
+            win.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            win.window().dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        slint::ComponentHandle::show(&win).unwrap();
+        win.invoke_focus_search();
+        scan("COLA");
+        press(slint::platform::Key::DownArrow);
+        assert_eq!(win.get_result_index(), 1, "arrow keys reach the results");
+        press(slint::platform::Key::Escape);
+        assert_eq!(win.get_results().row_count(), 0);
+        win.set_ask("".into());
+        press(slint::platform::Key::F1);
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "4", "F1 adds its quick key");
+
+        // Up goes to the Qty box, where the arrows step it
+        assert!(win.get_clock().contains(':'));
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::UpArrow);
+        press(slint::platform::Key::DownArrow);
+        assert_eq!(win.get_qty().to_string(), "2");
+        win.set_qty("1".into());
+        win.invoke_focus_search();
+
+        // every word, any order; Enter adds the highlighted one
+        scan("2L COLA");
+        assert_eq!(win.get_results().row_count(), 2);
+        win.invoke_move(1);
+        win.invoke_search_enter();
+        assert_eq!(win.get_lines().row_count(), 2);
+        assert_eq!(win.get_results().row_count(), 0);
+
+        scan("333");
+        assert_eq!(win.get_ask().to_string(), "qty");
+        win.set_ask_value("2.5".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_data(2).unwrap().qty.to_string(), "2.5 lb");
+
+        scan("nothing");
+        assert!(win.get_notice().contains("not found"));
+
+        win.invoke_cart_step(1);
+        assert_eq!((win.get_cart_number(), win.get_lines().row_count()), (2, 0));
+        win.invoke_cart_step(-1);
+        // the quantity can be changed, and removing needs a supervisor
+        win.invoke_edit_qty(0);
+        win.set_ask_value("5".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_data(0).unwrap().qty.to_string(), "5");
+        win.invoke_clear();
+        assert_eq!(win.get_ask().to_string(), "auth");
+        win.invoke_ask_cancel();
+        assert_eq!(win.get_lines().row_count(), 3);
+        win.invoke_remove(0);
+        win.set_ask_user("TILL".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 3, "a cashier can't approve");
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 2);
+        assert_eq!(win.get_ask_value().to_string(), "");
+
+        // checkout: short cash is refused, then the sale is stored and takes stock
+        ctx2.config.set("stock_tracking", "1").unwrap();
+        let total = win.get_total().to_string();
+        win.invoke_checkout();
+        assert!(win.get_paying(), "{}", win.get_notice());
+        win.set_pay_cash("1".into());
+        win.invoke_pay_confirm();
+        assert!(win.get_pay_error().contains("short"));
+        win.set_pay_cash("1000".into());
+        win.invoke_pay_changed();
+        assert!(win.get_pay_change().contains("Change"));
+        win.invoke_pay_confirm();
+        win.invoke_pay_confirm();
+        assert!(!win.get_paying() && win.get_lines().row_count() == 0 && win.get_can_reprint(), "{total}");
+        assert_eq!(win.get_notice().to_string(), "");
+        for _ in 0..100 {
+            if !paper.mock.jobs().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
+        assert!(printed.contains("T01-0001") && printed.contains("FLOUR"), "{printed}");
+        // the next number shows only one sale was stored by the two confirms
+        let next = ctx2.sales.save_sale(&empty_sale(), "T01").unwrap();
+        assert_eq!(next.number, "T01-0002");
+        // 2.5 lb of flour came off stock
+        assert_eq!(ctx2.products.stock_of(3).unwrap().unwrap().stock, -2.5);
+    }
+
+    fn empty_sale() -> pos_core::NewSale {
+        pos_core::NewSale {
+            user_id: 1,
+            session_id: 1,
+            lines: Vec::new(),
+            subtotal: 0,
+            gct: 0,
+            discount: 0,
+            total: 0,
+            method: pos_core::PayMethod::Card,
+            tender: pos_core::Tender { cash: None, card: Some(0), change: 0 },
+            gct_rate: 0.165,
+        }
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -599,6 +867,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let w = |barcode: &str, name: &str, cost: i64, price: i64| ProductWrite {
@@ -663,6 +933,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         ctx.config.set("stock_tracking", "1").unwrap();
@@ -718,6 +990,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
@@ -947,6 +1221,32 @@ mod ui_tests {
         let listed = (0..rows.row_count()).filter_map(|i| rows.row_data(i)).find(|r| r.name == "SUGAR BULK").unwrap();
         assert_eq!(listed.stock.to_string(), "2.5 lb \u{26a0}");
         win.invoke_adj_close();
+
+        // by case: scanning a case opens what is inside it with that case picked
+        let single = ctx.products.add(&pw("ONE", "JUICE", 100, 150), 0.10).unwrap();
+        let mut case = pw("BOX", "JUICE BOX", 2000, 3000);
+        case.case = Some(pos_core::CaseSetting::new(Some(pos_core::CaseLink::Product(single)), 24.0, pos_core::PriceMode::Markup));
+        ctx.products.add(&case, 0.10).unwrap();
+        ctx.products.adjust_product(single, 82.0, "Restock", None).unwrap();
+        win.set_st_search("BOX".into());
+        win.invoke_st_search_submitted();
+        assert!(win.get_adj_open());
+        assert_eq!((win.get_adj_title().to_string(), win.get_adj_by_index()), ("JUICE".to_string(), 1));
+        assert!(win.get_adj_note().contains("3 cases of 24 + 10"), "{}", win.get_adj_note());
+        win.set_adj_qty("2.5".into());
+        win.invoke_adj_add();
+        assert!(!win.get_adj_feedback_ok(), "{}", win.get_adj_feedback());
+        win.set_adj_qty("3".into());
+        win.invoke_adj_changed();
+        assert_eq!(win.get_adj_preview().to_string(), "3 cases \u{d7} 24 = 72 units.  Stock 82 \u{2192} 154 when added");
+        win.invoke_adj_add();
+        assert_eq!(win.get_adj_current().to_string(), "154");
+        assert_eq!(ctx.products.product_history(single, 10).unwrap().rows[0].reason, "Restock: 3 cases \u{d7} 24");
+        win.invoke_adj_close();
+        pump();
+        let listed: Vec<_> = { let r = win.get_st_rows(); (0..r.row_count()).filter_map(|i| r.row_data(i)).collect() };
+        let of = |n: &str| listed.iter().find(|r| r.name == n).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!(of("JUICE BOX  (case of 24)").stock.to_string(), "6 cases");
     }
 
     // ── Setup pages ──
@@ -958,6 +1258,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(pos_print::FakePrinterSystem::default()),
         });
         let out = Arc::new(AtomicBool::new(false));
@@ -1253,6 +1555,8 @@ mod ui_tests {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
             products: Arc::new(ProductsDb::open_in_memory().unwrap()),
             users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
             printers: Arc::new(fake.clone()),
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
@@ -1365,12 +1669,160 @@ mod ui_tests {
         assert_eq!(win.get_print_warning().to_string(), "");
     }
 
+    fn the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo() {
+        use crate::ReceiptState;
+        use pos_core::ConfigRepository;
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, printers) = printer_window();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("receipt".into());
+        pump();
+        let s = win.global::<ReceiptState>();
+        let text = |s: &ReceiptState| s.get_preview().iter().map(|l| l.text.to_string()).collect::<Vec<_>>().join("\n");
+        assert!(text(&s).contains("TOTAL"), "a sample sale is shown: {}", text(&s));
+        assert!(!s.get_has_logo());
+
+        // typed but not saved: the preview follows, the settings do not
+        let before = ctx.config.get("receipt_footer_extra").unwrap();
+        s.set_footer("Come again soon".into());
+        s.invoke_edited();
+        assert!(text(&s).contains("Come again soon"), "{}", text(&s));
+        assert_eq!(s.get_status().to_string(), "Unsaved changes");
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap(), before);
+
+        s.set_columns("500".into());
+        s.invoke_save();
+        assert!(s.get_status().starts_with("Not saved") && s.get_status().contains("Columns"), "{}", s.get_status());
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap(), before, "nothing is saved in part");
+        s.set_columns("40".into());
+        s.invoke_save();
+        assert!(s.get_status_ok(), "{}", s.get_status());
+        assert_eq!(ctx.config.get("receipt_footer_extra").unwrap().as_deref(), Some("Come again soon"));
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"));
+
+        // a logo: loaded from a path, switched on, and sent in front of the test sale only
+        let path = std::env::temp_dir().join(format!("pos-app-logo-{}.png", std::process::id()));
+        image::GrayImage::from_pixel(60, 30, image::Luma([0])).save(&path).unwrap();
+        s.set_logo_path(path.to_string_lossy().as_ref().into());
+        s.invoke_logo_load();
+        assert_eq!(s.get_logo_error().to_string(), "");
+        assert!(s.get_has_logo() && !s.get_logo_on());
+        s.set_logo_on(true);
+        s.invoke_logo_changed();
+        assert_eq!(ctx.config.get("receipt_logo_print").unwrap().as_deref(), Some("1"));
+
+        let logo = pos_print::logo::Logo::load(&*ctx.config).print_bytes();
+        assert!(!logo.is_empty());
+        let has_logo = |job: &[u8]| job.windows(logo.len()).any(|w| w == logo);
+        s.invoke_test();
+        s.set_kind_index(1);
+        s.invoke_preview_changed();
+        s.invoke_test();
+        pump();
+        let jobs: Vec<Vec<u8>> = printers.mock.jobs().into_iter().map(|j| j.1).collect();
+        assert_eq!(jobs.iter().filter(|j| has_logo(j)).count(), 1, "the sale sample only");
+
+        s.invoke_logo_remove();
+        assert!(!s.get_has_logo());
+
+        // calibration: the sheets print once each, and only answered questions change anything
+        ctx.config.set("receipt_copies", "3").unwrap();
+        let before = printers.mock.jobs().len();
+        s.invoke_cal_start();
+        assert!(s.get_cal_open());
+        assert_eq!(s.get_cal_columns().to_string(), "40");
+        for sheet in 0..3 {
+            s.invoke_cal_print(sheet);
+        }
+        pump();
+        let jobs = printers.mock.jobs();
+        assert_eq!(jobs.len(), before + 3, "one copy of each, no drawer");
+        assert!(jobs[before].1.windows(10).any(|w| w == b"WIDTH TEST"));
+        s.invoke_cal_use();
+        assert!(!s.get_cal_open());
+        assert_eq!(s.get_columns().to_string(), "40");
+        assert!(!s.get_status().contains("Calibration"), "nothing was answered: {}", s.get_status());
+
+        s.invoke_cal_start();
+        s.set_cal_last_line("99".into());
+        s.invoke_cal_use();
+        assert!(s.get_cal_open() && s.get_cal_failed(), "{}", s.get_cal_message());
+        s.set_cal_columns("42".into());
+        s.set_cal_columns_typed(true);
+        s.set_cal_last_line("12".into());
+        s.invoke_cal_typed();
+        assert_eq!(s.get_cal_feed_hint().to_string(), "→ feed 5 blank lines");
+        s.invoke_cal_use();
+        assert_eq!((s.get_columns().to_string(), s.get_feed().to_string(), s.get_set_feed()), ("42".to_string(), "5".to_string(), true));
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "still needs Save");
+
+        // setup file: export what is on screen, then import it back after a change
+        let file = std::env::temp_dir().join(format!("pos-app-setup-{}.json", std::process::id()));
+        s.set_io_path(file.to_string_lossy().as_ref().into());
+        s.set_io_business(true);
+        s.invoke_io_export();
+        assert!(!s.get_io_failed(), "{}", s.get_io_message());
+        s.invoke_io_import();
+        assert!(s.get_io_confirm() && s.get_io_summary().contains("Columns:  40  →  42"), "{}", s.get_io_summary());
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "nothing before Apply");
+        s.invoke_io_apply();
+        assert!(!s.get_io_confirm() && !s.get_io_failed(), "{}", s.get_io_message());
+        assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("42"));
+        assert_eq!((s.get_columns().to_string(), s.get_status().to_string()), ("42".to_string(), String::new()));
+        s.invoke_io_import();
+        assert!(!s.get_io_confirm() && s.get_io_message().contains("nothing to change"), "{}", s.get_io_message());
+        std::fs::write(&file, "nonsense").unwrap();
+        s.invoke_io_import();
+        assert!(s.get_io_failed() && s.get_io_message().starts_with("Nothing was changed"), "{}", s.get_io_message());
+        std::fs::remove_file(file).ok();
+        std::fs::remove_file(path).ok();
+    }
+
+    fn the_pickup_page_saves_checks_and_prints_a_test_ticket() {
+        use crate::PickupState;
+        use pos_core::ConfigRepository;
+        use slint::ComponentHandle;
+        let (win, ctx, printers) = printer_window();
+        ctx.config.set("receipt_printer_name", "EPSON").unwrap();
+        win.invoke_area_selected("printing".into());
+        win.invoke_page_selected("pickup".into());
+        pump();
+        let s = win.global::<PickupState>();
+        assert_eq!((s.get_title().to_string(), s.get_feed().to_string(), s.get_enabled()), ("PICKUP".to_string(), "5".to_string(), false));
+
+        s.invoke_test();
+        assert_eq!(s.get_status().to_string(), "Choose a printer first.");
+        s.set_printer("epson".into());
+        s.invoke_save();
+        assert!(s.get_status().contains("same as the receipt printer"), "{}", s.get_status());
+        s.set_printer("KITCHEN".into());
+        s.set_columns("99".into());
+        s.invoke_save();
+        assert!(!s.get_status_ok() && s.get_status().contains("16 to 80"), "{}", s.get_status());
+        assert_eq!(ctx.config.get("pickup_printer_name").unwrap(), None, "nothing saved in part");
+
+        // the test saves what is on screen and prints even while the feature is off
+        s.set_columns("".into());
+        s.set_title("KITCHEN ORDER".into());
+        s.invoke_test();
+        assert!(s.get_status_ok(), "{}", s.get_status());
+        assert_eq!(ctx.config.get("pickup_title").unwrap().as_deref(), Some("KITCHEN ORDER"));
+        pump();
+        let jobs = printers.mock.jobs();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].1.windows(13).any(|w| w == b"KITCHEN ORDER"));
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),
+            ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
             ("a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price", a_taken_barcode_is_flagged_as_entered_and_no_cost_keeps_the_price),
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
+            ("edit_product_adds_and_removes_stock_by_units_cases_and_shared_group", edit_product_adds_and_removes_stock_by_units_cases_and_shared_group),
+            ("the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing", the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),

@@ -9,6 +9,9 @@ mod packaging_tests;
 mod item_groups;
 mod products;
 mod stock;
+mod till;
+mod sales;
+pub use sales::SalesDb;
 pub use products::ProductsDb;
 
 use std::{path::Path, sync::Mutex};
@@ -89,6 +92,12 @@ impl UsersDb {
             .map_err(storage)?;
         if !has_deleted_at {
             conn.execute("ALTER TABLE users ADD COLUMN deleted_at TEXT DEFAULT NULL", []).map_err(storage)?;
+        }
+        // the till's shift columns, as the Python app adds them
+        for (column, ddl) in [("cashier_seq", "INTEGER DEFAULT NULL"), ("float_amount", "REAL DEFAULT NULL"), ("float_confirmed_at", "TEXT DEFAULT NULL")] {
+            if conn.prepare(&format!("SELECT {column} FROM sessions LIMIT 0")).is_err() {
+                conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
+            }
         }
         Ok(Self { conn: Mutex::new(conn) })
     }

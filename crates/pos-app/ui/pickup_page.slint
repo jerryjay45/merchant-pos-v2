@@ -1,0 +1,99 @@
+// Printing > Pickup (advanced), managers only: everything about the second printer at the serving
+// station, which prints a ticket (order number, items, quantities, no prices) after each sale.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, Select, AmberButton, OutlineButton } from "widgets.slint";
+import { QueueField } from "printer_setup_page.slint";
+
+export global PickupState {
+    in property <[string]> queues;
+    in-out property <bool> enabled;
+    in-out property <string> printer;
+    in-out property <string> title;
+    in-out property <bool> show-time;
+    in-out property <bool> show-cashier;
+    in-out property <bool> bold;
+    /// 0..2 = 1..3 copies
+    in-out property <int> copies-index;
+    in-out property <bool> escpos;
+    in-out property <bool> cutter;
+    in-out property <string> columns;
+    in-out property <string> feed;
+    in property <string> status;
+    in property <bool> status-ok;
+    callback edited();
+    callback refresh();
+    callback save();
+    callback test();
+}
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.label;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+export component PickupPage inherits Rectangle {
+    background: Theme.warm-white;
+    scroll := ScrollView {
+        VerticalLayout {
+            padding: 20px;
+            alignment: start;
+            Rectangle {
+                x: 20px;
+                width: min(560px, scroll.visible-width - 40px);
+                height: card.preferred-height;
+                background: white;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                card := VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    Text { text: "Pickup printer (second printer)"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                    Hint { text: "Prints a ticket at the serving station after each sale: big order number, items and quantities, no prices. The cashier receipt is not changed. These settings are for this PC only."; }
+                    CheckRow { text: "Print a pickup ticket on every sale"; checked <=> PickupState.enabled; toggled => { PickupState.edited(); } }
+                    Label { text: "Printer at the serving station"; }
+                    QueueField {
+                        text <=> PickupState.printer;
+                        queues: PickupState.queues;
+                        placeholder: "Choose the second printer…";
+                        edited => { PickupState.edited(); }
+                        refresh => { PickupState.refresh(); }
+                    }
+                    Hint { text: "Must be a different printer from the receipt printer. Leaving it blank turns the feature off (it never falls back to the default printer)."; }
+                    Label { text: "Ticket title"; }
+                    Field { text <=> PickupState.title; placeholder: "e.g. PICKUP  (blank = none)"; edited(t) => { PickupState.edited(); } }
+                    CheckRow { text: "Show the time of the sale"; checked <=> PickupState.show-time; toggled => { PickupState.edited(); } }
+                    CheckRow { text: "Show the cashier's name"; checked <=> PickupState.show-cashier; toggled => { PickupState.edited(); } }
+                    CheckRow { text: "Print items in bold"; checked <=> PickupState.bold; toggled => { PickupState.edited(); } }
+                    Label { text: "Copies per sale"; }
+                    Select { options: ["1", "2", "3"]; index <=> PickupState.copies-index; selected(i) => { PickupState.edited(); } }
+                    Label { text: "Printer commands"; }
+                    CheckRow { text: "ESC/POS printer (big order number, bold items)"; checked <=> PickupState.escpos; toggled => { PickupState.edited(); } }
+                    CheckRow { text: "Printer has an automatic paper cutter"; checked <=> PickupState.cutter; toggled => { PickupState.edited(); } }
+                    Hint { text: "Untick ESC/POS for a printer that only prints plain text."; }
+                    Label { text: "Paper columns (blank = same as the receipt printer)"; }
+                    Field { text <=> PickupState.columns; placeholder: "Auto"; edited(t) => { PickupState.edited(); } }
+                    Label { text: "Blank lines fed after the ticket (0 to 20)"; }
+                    Field { text <=> PickupState.feed; placeholder: "5"; edited(t) => { PickupState.edited(); } }
+                    Hint { text: "Enough to push the ticket past the tear bar. Not used when the printer has an automatic cutter."; }
+                    if PickupState.status != "" : Text { text: PickupState.status; color: PickupState.status-ok ? Theme.green : #C0392B; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        AmberButton { width: 120px; text: "Save"; clicked => { PickupState.save(); } }
+                        OutlineButton { width: 160px; text: "Print test ticket"; clicked => { PickupState.test(); } }
+                    }
+                }
+            }
+        }
+    }
+}

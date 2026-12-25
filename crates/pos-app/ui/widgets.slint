@@ -74,6 +74,7 @@ export component Field inherits Rectangle {
     in property <float> ui-scale: 1.0;
     callback accepted();
     callback edited(string);
+    out property <bool> focused: input.has-focus;
     property <bool> revealed: false;
     // Bump this number to move the keyboard focus into the field (works across `if` blocks).
     in property <int> focus-token: 0;
@@ -171,6 +172,9 @@ export component FieldLabel inherits Text {
 export component CheckRow inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked: true;
+    in property <bool> enabled: true;
+    callback toggled();
+    opacity: root.enabled ? 1.0 : 0.55;
     height: 28px;
 
     HorizontalLayout {
@@ -200,7 +204,7 @@ export component CheckRow inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    TouchArea { clicked => { root.checked = !root.checked; } }
+    TouchArea { enabled: root.enabled; clicked => { root.checked = !root.checked; root.toggled(); } }
 }
 
 // Multi-line box: Enter adds a line. One typed line = one printed line.

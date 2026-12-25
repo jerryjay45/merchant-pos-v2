@@ -9,6 +9,8 @@ import { GroupForm, GroupFormRow } from "group_form.slint";
 import { StockSettingsPage } from "stock_settings_page.slint";
 import { UsersPage, UserDialog, UsersState } from "users_page.slint";
 import { PrinterSetupPage } from "printer_setup_page.slint";
+import { ReceiptPage } from "receipt_page.slint";
+import { PickupPage } from "pickup_page.slint";
 import { BusinessPage, TaxPage, CheckoutPage, DrawerPage, PermissionsPage } from "setup_pages.slint";
 import { QuickKeysPage, QuickKeyRowData } from "quickkeys_page.slint";
 import { StockPage, AdjustDialog, HistoryDialog, StockRowData, PoolRowData, HistoryRowData } from "stock_page.slint";
@@ -323,6 +325,7 @@ export component SupervisorWindow inherits Window {
     callback qk-chooser-cancelled();
     // Stock page (pos-app/src/stock.rs fills these in)
     in property <string> st-alert;
+    in property <string> st-notice;
     in property <[StockRowData]> st-rows;
     in-out property <string> st-search;
     in-out property <int> st-filter-index;
@@ -358,6 +361,11 @@ export component SupervisorWindow inherits Window {
     in property <string> adj-current;
     in property <int> adj-level;
     in property <string> adj-note;
+    in property <[string]> adj-by-options;
+    in-out property <int> adj-by-index;
+    in property <bool> adj-by-case;
+    in property <string> adj-preview;
+    callback adj-changed();
     in-out property <string> adj-qty;
     in-out property <int> adj-reason-index;
     in property <[string]> adj-reasons;
@@ -518,6 +526,19 @@ export component SupervisorWindow inherits Window {
     in property <string> form-sg-barcode-warning;
     in property <string> form-pk-barcode-warning;
     callback form-unlink();
+    in property <bool> form-stock-on;
+    in property <bool> form-stock-saved-case;
+    in property <bool> form-stock-linked;
+    in property <string> form-stock-current;
+    in property <string> form-stock-note;
+    in property <string> form-stock-preview;
+    in property <string> form-stock-feedback;
+    in property <bool> form-stock-feedback-ok;
+    in-out property <string> form-stock-qty;
+    in-out property <int> form-stock-reason-index;
+    in property <[string]> form-stock-reasons;
+    callback form-stock-changed();
+    callback form-stock-adjust(bool);
     in property <string> form-price-text;
     in property <string> form-price-hint;
     in property <string> form-error;
@@ -729,6 +750,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 alert: root.st-alert;
+                notice: root.st-notice;
                 rows: root.st-rows;
                 search <=> root.st-search;
                 filter-index <=> root.st-filter-index;
@@ -809,6 +831,14 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            if root.current-page == "receipt" && root.page-built : ReceiptPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.current-page == "pickup" && root.page-built : PickupPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.current-page == "users" && root.page-built : UsersPage {
                 width: parent.width;
                 height: parent.height;
@@ -833,7 +863,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
+            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;
@@ -961,6 +991,19 @@ export component SupervisorWindow inherits Window {
         sg-barcode-warning: root.form-sg-barcode-warning;
         pk-barcode-warning: root.form-pk-barcode-warning;
         unlink => { root.form-unlink(); }
+        stock-on: root.form-stock-on;
+        stock-saved-case: root.form-stock-saved-case;
+        stock-linked: root.form-stock-linked;
+        stock-current: root.form-stock-current;
+        stock-note: root.form-stock-note;
+        stock-preview: root.form-stock-preview;
+        stock-feedback: root.form-stock-feedback;
+        stock-feedback-ok: root.form-stock-feedback-ok;
+        stock-reasons: root.form-stock-reasons;
+        stock-qty <=> root.form-stock-qty;
+        stock-reason-index <=> root.form-stock-reason-index;
+        stock-changed => { root.form-stock-changed(); }
+        stock-adjust(add) => { root.form-stock-adjust(add); }
         case-link-index <=> root.form-case-link-index;
         case-link-name: root.form-case-link-name;
         case-units <=> root.form-case-units;
@@ -987,6 +1030,11 @@ export component SupervisorWindow inherits Window {
         current: root.adj-current;
         level: root.adj-level;
         note: root.adj-note;
+        by-options: root.adj-by-options;
+        by-index <=> root.adj-by-index;
+        by-case: root.adj-by-case;
+        preview: root.adj-preview;
+        changed => { root.adj-changed(); }
         qty <=> root.adj-qty;
         reason-index <=> root.adj-reason-index;
         reasons: root.adj-reasons;

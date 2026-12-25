@@ -31,7 +31,7 @@ struct Env {
 }
 
 #[derive(Clone)]
-pub struct Pages(Env, crate::users_page::Users, crate::printer_setup::PrinterSetup);
+pub struct Pages(Env, crate::users_page::Users, crate::printer_setup::PrinterSetup, crate::receipt_page::ReceiptPage, crate::pickup_page::PickupPage);
 
 /// "7" and "7.0" are the same rate: compare numbers to two decimals.
 fn round2(v: f64) -> f64 {
@@ -40,13 +40,15 @@ fn round2(v: f64) -> f64 {
 
 impl Pages {
     /// The Setup pages this module builds.
-    pub const KEYS: [&'static str; 7] = ["printersetup", "users", "business", "tax", "checkout", "cashdrawer", "permissions"];
+    pub const KEYS: [&'static str; 9] = ["printersetup", "receipt", "pickup", "users", "business", "tax", "checkout", "cashdrawer", "permissions"];
 
     /// Opening a page shows what is stored now.
     pub fn load(&self, key: &str, win: &SupervisorWindow) {
         let e = &self.0;
         match key {
             "printersetup" => self.2.load(win),
+            "receipt" => self.3.load(win),
+            "pickup" => self.4.load(win),
             "users" => self.1.load(win),
             "business" => e.load_business(win),
             "tax" => e.load_tax(win),
@@ -65,6 +67,12 @@ impl Pages {
         let mut out = Vec::new();
         if self.2.is_dirty() {
             out.push("Printer Setup");
+        }
+        if self.4.is_dirty() {
+            out.push("Pickup (advanced)");
+        }
+        if self.3.is_dirty() {
+            out.push("Receipt (advanced)");
         }
         if b.business.as_ref().is_some_and(|saved| e.business_now(&win) != *saved) {
             out.push("Business Info");
@@ -301,7 +309,9 @@ impl Env {
 /// Connects the five pages to storage.
 pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, slot: ConfirmSlot, me: i64, printing: Rc<crate::printing::Printing>) -> Pages {
     let users = crate::users_page::wire(win, ctx.clone(), slot.clone(), me);
-    let printer = crate::printer_setup::wire(win, ctx.clone(), printing);
+    let printer = crate::printer_setup::wire(win, ctx.clone(), printing.clone());
+    let receipt = crate::receipt_page::wire(win, ctx.clone(), printing.clone());
+    let pickup = crate::pickup_page::wire(win, ctx.clone(), printing);
     let env = Env { weak: win.as_weak(), ctx, slot, base: Rc::new(RefCell::new(Baselines::default())) };
 
     macro_rules! hook {
@@ -328,5 +338,5 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, slot: ConfirmSlot, me: i64, p
     hook!(CheckoutState, save_checkout);
     hook!(DrawerState, save_drawer);
     hook!(PermState, save_perms);
-    Pages(env, users, printer)
+    Pages(env, users, printer, receipt, pickup)
 }

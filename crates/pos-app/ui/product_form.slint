@@ -37,11 +37,13 @@ component TypeBar inherits HorizontalLayout {
     in property <bool> locked;
     callback chosen(bool);
     spacing: 8px;
+    alignment: start;
     for label[i] in ["Regular item", "Case"] : Rectangle {
-        height: 36px;
-        border-radius: 8px;
+        width: 116px;
+        height: 34px;
+        border-radius: 17px;
         border-width: 1.5px;
-        border-color: Theme.accent;
+        border-color: (i == 1) == root.case ? Theme.accent : Theme.border;
         background: (i == 1) == root.case ? Theme.accent : white;
         opacity: root.locked && (i == 1) != root.case ? 0.4 : 1.0;
         Text {
@@ -67,6 +69,116 @@ component Labeled inherits VerticalLayout {
     @children
 }
 
+component SectionLabel inherits Text {
+    vertical-stretch: 0;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    color: Theme.muted;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.border-light;
+}
+
+// Rounded footer / stock buttons, as in the Python window.
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: transparent;
+    in property <color> ink: Theme.text;
+    in property <color> line: transparent;
+    in property <bool> active: true;
+    callback clicked();
+    height: 38px;
+    border-radius: 19px;
+    border-width: 1.5px;
+    border-color: root.line;
+    background: root.active ? root.fill : #D3D1C7;
+    opacity: touch.has-hover ? 0.85 : 1.0;
+    Text {
+        text: root.text;
+        color: root.ink;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.active; clicked => { root.clicked(); } }
+}
+
+// Stock of the saved product (or of what is inside a saved case).
+component StockBox inherits VerticalLayout {
+    in property <bool> by-case;
+    in property <bool> linked;
+    in property <string> current;
+    in property <string> note;
+    in property <string> preview;
+    in property <string> feedback;
+    in property <bool> feedback-ok;
+    in-out property <string> qty;
+    in-out property <int> reason-index;
+    in property <[string]> reasons;
+    callback changed();
+    callback adjust(bool);
+    alignment: start;
+    spacing: 6px;
+
+    SectionLabel { text: root.by-case ? "RESTOCK VIA CASE" : "STOCK ADJUSTMENT"; }
+    if !root.linked : Text {
+        text: "This case isn't linked to the item inside it. Link it and save to change stock here.";
+        color: Theme.muted;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+    if root.linked : VerticalLayout {
+        spacing: 6px;
+        Text { text: "Current stock: " + root.current; color: Theme.text; font-size: 13px; font-weight: 700; wrap: word-wrap; }
+        if root.note != "" : Text { text: root.note; color: Theme.muted; font-size: 10px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            Field {
+                width: 110px;
+                height: 32px;
+                text <=> root.qty;
+                placeholder: root.by-case ? "Cases" : "Quantity";
+                edited(t) => { root.changed(); }
+            }
+            Select { height: 32px; options: root.reasons; index <=> root.reason-index; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Pill {
+                horizontal-stretch: 1;
+                height: 32px;
+                border-radius: 8px;
+                text: root.by-case ? "+  Add Cases" : "+  Add Stock";
+                ink: Theme.green;
+                line: Theme.green;
+                clicked => { root.adjust(true); }
+            }
+            Pill {
+                horizontal-stretch: 1;
+                height: 32px;
+                border-radius: 8px;
+                text: "\u{2212}  Remove";
+                ink: Theme.red;
+                line: Theme.red;
+                clicked => { root.adjust(false); }
+            }
+        }
+        if root.preview != "" : Text { text: root.preview; color: Theme.label; font-size: 11px; wrap: word-wrap; }
+        if root.feedback != "" : Text {
+            text: root.feedback;
+            color: root.feedback-ok ? Theme.green : Theme.red;
+            font-size: 11px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text { text: "Applies at once, without Save."; color: Theme.muted; font-size: 10px; }
+    }
+}
+
 component DiscountSlotEditor inherits VerticalLayout {
     in property <string> title;
     in property <[string]> options;
@@ -86,16 +198,23 @@ component DiscountSlotEditor inherits VerticalLayout {
 
     FieldLabel { text: root.title; }
     Select {
+        height: 30px;
         options: root.options;
         index <=> root.index;
         active: root.active;
         selected(i) => { root.changed(); }
     }
     // "Buy [3] or more: [35] % off"
-    if root.index == root.custom-index : HorizontalLayout {
+    if root.index == root.custom-index : Rectangle {
+        height: 44px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.accent;
+        background: #FBEEDB;
+        HorizontalLayout {
+        padding: 6px;
         alignment: start;
         spacing: 6px;
-        height: 34px;
         Text { text: "Buy"; font-size: 12px; color: Theme.label; vertical-alignment: center; }
         Field {
             width: 64px;
@@ -115,6 +234,7 @@ component DiscountSlotEditor inherits VerticalLayout {
             edited(t) => { root.changed(); }
         }
         Text { text: "% off"; font-size: 12px; color: Theme.label; vertical-alignment: center; }
+    }
     }
     // "Valid [2026-12-01] to [2026-12-24]"
     if root.index != 0 : HorizontalLayout {
@@ -142,7 +262,7 @@ component DiscountSlotEditor inherits VerticalLayout {
     }
     // The placeholders above disappear as soon as you type, so the format is also said here.
     if root.index != 0 : Text {
-        text: "Dates are year-month-day, like 2026-12-24. Leave both empty for no time limit.";
+        text: "Dates like 2026-12-24. Empty means no limit.";
         font-size: 11px;
         color: Theme.muted;
         wrap: word-wrap;
@@ -249,6 +369,21 @@ export component ProductForm inherits Rectangle {
     in property <string> sg-barcode-warning;
     in property <string> pk-barcode-warning;
     callback unlink();
+
+    // ── stock (editing only; Add / Remove apply at once) ──
+    in property <bool> stock-on;
+    in property <bool> stock-saved-case;
+    in property <bool> stock-linked;
+    in property <string> stock-current;
+    in property <string> stock-note;
+    in property <string> stock-preview;
+    in property <string> stock-feedback;
+    in property <bool> stock-feedback-ok;
+    in-out property <string> stock-qty;
+    in-out property <int> stock-reason-index;
+    in property <[string]> stock-reasons;
+    callback stock-changed();
+    callback stock-adjust(bool);
     changed pk-on => { root.pack-changed(); }
 
     callback case-changed();
@@ -282,14 +417,20 @@ export component ProductForm inherits Rectangle {
                 y: 0px;
                 height: 48px;
                 background: Theme.dark;
-                Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
                 Text {
                     x: 20px;
-                    text: root.title;
+                    width: parent.width - 80px;
+                    text: "✎  " + root.title;
                     color: white;
                     font-size: 15px;
                     font-weight: 700;
                     vertical-alignment: center;
+                }
+                Rectangle {
+                    x: parent.width - 48px;
+                    width: 40px;
+                    Text { text: "✕"; color: white; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.cancel(); } }
                 }
             }
 
@@ -303,7 +444,7 @@ export component ProductForm inherits Rectangle {
                     y: 0px;
                     width: parent.width;
                 padding: 20px;
-                padding-top: 14px;
+                padding-top: 12px;
                 padding-bottom: 0px;
                 spacing: 8px;
 
@@ -355,23 +496,39 @@ export component ProductForm inherits Rectangle {
                     }
                 }
 
+                SectionLabel { text: "TYPE"; }
                 HorizontalLayout {
-                    spacing: 28px;
+                    spacing: 14px;
+                    alignment: start;
+                    TypeBar {
+                        case: root.case;
+                        locked: root.type-locked || root.notice != "";
+                        chosen(c) => { root.case = c; root.case-changed(); }
+                    }
+                    if root.case : Text { text: "Made of"; color: Theme.label; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                    if root.case : Select {
+                        width: 320px;
+                        height: 34px;
+                        options: root.made-of-options;
+                        index <=> root.case-link-index;
+                        active: root.notice == "";
+                        selected(i) => { root.case-changed(); }
+                    }
+                }
 
-                    // ── left: product ──
+                HorizontalLayout {
+                    spacing: 24px;
+
+                    // ── left: identity and pricing ──
                     VerticalLayout {
                         horizontal-stretch: 1;
                         alignment: start;
                         spacing: 6px;
 
-                        TypeBar {
-                            case: root.case;
-                            locked: root.type-locked || root.notice != "";
-                            chosen(c) => { root.case = c; root.case-changed(); }
-                        }
-                        Rectangle { height: 2px; }
-                        FieldLabel { text: "Barcode *"; }
+                        SectionLabel { text: "IDENTITY"; }
+                        FieldLabel { text: "Barcode"; }
                         barcode-field := Field {
+                            height: 30px;
                             text <=> root.barcode;
                             placeholder: "Scan or type barcode";
                             force-upper: true;
@@ -384,8 +541,9 @@ export component ProductForm inherits Rectangle {
                             }
                         }
                         if root.barcode-warning != "" : BarcodeNote { text: root.barcode-warning; }
-                        FieldLabel { text: "Name *"; }
+                        FieldLabel { text: "Name"; }
                         name-field := Field {
+                            height: 30px;
                             text <=> root.name;
                             placeholder: "e.g. COCA COLA 330ML";
                             force-upper: true;
@@ -393,68 +551,80 @@ export component ProductForm inherits Rectangle {
                             accepted => { cost-field.focus-input(); }
                         }
 
-                        Rectangle { height: 4px; }
-                        FieldLabel { text: "Sold by"; }
-                        Select {
-                            options: ["Each", "Weight: lb", "Weight: kg"];
-                            index <=> root.sold-by-index;
-                            active: root.notice == "" && !root.sold-by-locked;
-                            selected(i) => { root.case-changed(); }
-                        }
-                        FieldLabel { text: root.case ? "Cost of the whole case" : root.unit != "" ? "Cost per " + root.unit : "Cost"; }
-                        cost-field := Field {
-                            text <=> root.cost;
-                            placeholder: "0.00";
-                            active: root.notice == "" && !root.cost-locked;
-                            edited(t) => { root.changed(); }
-                            accepted => {
-                                if root.case && root.case-kind == 0 { root.tk-sg-units += 1; }
-                                else if !root.case && root.pk-available && root.pk-on { root.tk-pk-units += 1; }
-                                else { root.save(); }
+                        Rectangle { height: 2px; }
+                        Divider { }
+                        SectionLabel { text: "PRICING"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                width: 126px;
+                                spacing: 4px;
+                                FieldLabel { text: "Sold by"; }
+                                Select {
+                                    height: 30px;
+                                    options: ["Each", "Weight: lb", "Weight: kg"];
+                                    index <=> root.sold-by-index;
+                                    active: root.notice == "" && !root.sold-by-locked;
+                                    selected(i) => { root.case-changed(); }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: root.case ? "Cost of the whole case" : root.unit != "" ? "Cost per " + root.unit : "Cost"; }
+                                cost-field := Field {
+                                    height: 30px;
+                                    text <=> root.cost;
+                                    placeholder: "0.00";
+                                    active: root.notice == "" && !root.cost-locked;
+                                    edited(t) => { root.changed(); }
+                                    accepted => {
+                                        if root.case && root.case-kind == 0 { root.tk-sg-units += 1; }
+                                        else if !root.case && root.pk-available && root.pk-on { root.tk-pk-units += 1; }
+                                        else { root.save(); }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: "Selling Price"; }
+                                Rectangle {
+                                    height: 30px;
+                                    background: #0F1F14;
+                                    border-radius: 6px;
+                                    Text {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        text: root.price-text == "" ? "—" : root.price-text;
+                                        color: #35B866;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
-                        FieldLabel { text: "Selling Price"; }
-                        Rectangle {
-                            height: 36px;
-                            background: Theme.green-light;
-                            border-radius: 6px;
-                            border-width: 1px;
-                            border-color: Theme.green-border;
-                            Text {
-                                x: 12px;
-                                width: parent.width - 24px;
-                                text: root.price-text == "" ? "Enter a cost above to calculate" : root.price-text;
-                                color: root.price-text == "" ? Theme.muted : Theme.green;
-                                font-size: root.price-text == "" ? 12px : 14px;
-                                font-weight: root.price-text == "" ? 500 : 700;
-                                vertical-alignment: center;
-                            }
-                        }
-                        Text {
-                            text: root.price-hint;
-                            color: Theme.muted;
-                            font-size: 10px;
-                            wrap: word-wrap;
-                            visible: root.price-hint != "";
-                            height: root.price-hint == "" ? 0px : self.preferred-height;
-                        }
+                        if root.price-hint != "" : Text { text: root.price-hint; color: Theme.muted; font-size: 10px; wrap: word-wrap; }
 
+                        Rectangle { height: 2px; }
                         FieldLabel { text: "Product Group"; }
                         Select {
+                            height: 30px;
                             options: root.group-names;
                             index <=> root.group-index;
                             active: root.notice == "";
                             selected(i) => { root.changed(); }
                         }
-
-                        HorizontalLayout {
-                            spacing: 12px;
+                        if !root.case : HorizontalLayout {
+                            spacing: 8px;
                             VerticalLayout {
                                 spacing: 4px;
                                 FieldLabel { text: "Alias Group"; }
                                 GroupButton {
+                                    height: 32px;
                                     text: root.alias-name;
-                                    active: root.notice == "" && !root.case;
+                                    active: root.notice == "";
                                     clicked => { root.pick-alias(); }
                                 }
                             }
@@ -462,39 +632,24 @@ export component ProductForm inherits Rectangle {
                                 spacing: 4px;
                                 FieldLabel { text: "Variant Group"; }
                                 GroupButton {
+                                    height: 32px;
                                     text: root.variant-name;
-                                    active: root.notice == "" && !root.case;
+                                    active: root.notice == "";
                                     clicked => { root.pick-variant(); }
                                 }
                             }
                         }
-
-                        CheckRow {
-                            text: "GCT Applicable";
-                            checked <=> root.gct;
-                        }
                     }
 
-                    // ── right: discounts ──
+                    // ── right: discounts, flags, stock ──
                     VerticalLayout {
-                        width: 340px;
+                        width: 400px;
                         alignment: start;
-                        spacing: 10px;
+                        spacing: 6px;
 
-                        VerticalLayout {
-                            spacing: 2px;
-                            Text { text: "DISCOUNTS"; color: Theme.accent-dark; font-size: 11px; font-weight: 800; }
-                            Text {
-                                text: "Customers pay less when they buy enough of this product.";
-                                color: Theme.muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-                        }
-                        Rectangle { height: 1px; background: Theme.border-light; }
-
+                        SectionLabel { text: "DISCOUNTS"; }
                         DiscountSlotEditor {
-                            title: "Discount 1  ·  everyday";
+                            title: "Discount Level 1";
                             options: root.discount-options;
                             custom-index: root.custom-index;
                             active: root.notice == "";
@@ -506,7 +661,7 @@ export component ProductForm inherits Rectangle {
                             changed => { root.discount-changed(); }
                         }
                         DiscountSlotEditor {
-                            title: "Discount 2  ·  bigger deal or promo";
+                            title: "Discount Level 2";
                             options: root.discount-options;
                             custom-index: root.custom-index;
                             active: root.notice == "";
@@ -518,24 +673,10 @@ export component ProductForm inherits Rectangle {
                             changed => { root.discount-changed(); }
                         }
 
-                        VerticalLayout {
-                            spacing: 2px;
-                            CheckRow {
-                                text: "Discount 2 adds to discount 1";
-                                checked <=> root.stack;
-                            }
-                            HorizontalLayout {
-                                padding-left: 28px;
-                                Text {
-                                    text: root.stack ? "When both apply, the customer gets both added together."
-                                                     : "When both apply, discount 2 is used instead of discount 1.";
-                                    color: Theme.muted;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-                            }
+                        if root.d1-index != 0 && root.d2-index != 0 : CheckRow {
+                            text: "Discount 2 adds to discount 1";
+                            checked <=> root.stack;
                         }
-
                         if root.discount-summary != "" : Rectangle {
                             background: Theme.warm-white;
                             border-radius: 6px;
@@ -552,28 +693,52 @@ export component ProductForm inherits Rectangle {
                                 wrap: word-wrap;
                             }
                         }
-                    }
-                }
-
-                // ── Regular item: optionally add a case of it ──
-                if !root.case && root.pk-available : Rectangle {
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Theme.border-light;
-                    background: #FFFCF5;
-                    height: pk-col.preferred-height;
-                    pk-col := VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
+                        Divider { }
+                        SectionLabel { text: "FLAGS"; }
                         CheckRow {
+                            text: "GCT Applicable";
+                            checked <=> root.gct;
+                        }
+                        if !root.case && root.pk-available : CheckRow {
                             text: "Also add a case of this item";
                             checked <=> root.pk-on;
                         }
-                        if root.pk-on : VerticalLayout {
+
+                        if root.stock-on && !root.case && !root.stock-saved-case : VerticalLayout {
+                            spacing: 6px;
+                            Divider { }
+                            StockBox {
+                                linked: root.stock-linked;
+                                current: root.stock-current;
+                                note: root.stock-note;
+                                preview: root.stock-preview;
+                                feedback: root.stock-feedback;
+                                feedback-ok: root.stock-feedback-ok;
+                                qty <=> root.stock-qty;
+                                reason-index <=> root.stock-reason-index;
+                                reasons: root.stock-reasons;
+                                changed => { root.stock-changed(); }
+                                adjust(add) => { root.stock-adjust(add); }
+                            }
+                        }
+                    }
+                }
+
+                // ── Regular item: the case to add with it ──
+                if !root.case && root.pk-available && root.pk-on : Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    background: #FBEEDB;
+                    height: pk-col.preferred-height;
+                    pk-col := VerticalLayout {
+                        padding: 10px;
+                        VerticalLayout {
                             spacing: 6px;
                             if root.pk-group-available : Labeled {
                                 label: "Case of";
                                 Select {
+                                    height: 30px;
                                     options: ["This product only", "All of the variant group (a mixed case)"];
                                     index <=> root.pk-scope-index;
                                     active: root.notice == "";
@@ -586,6 +751,7 @@ export component ProductForm inherits Rectangle {
                                     width: 110px;
                                     label: root.unit != "" ? root.unit + " per case" : "Units per case";
                                     Field {
+                                        height: 30px;
                                         text <=> root.pk-units;
                                         focus-token: root.tk-pk-units;
                                         accepted => { root.tk-pk-name += 1; }
@@ -598,6 +764,7 @@ export component ProductForm inherits Rectangle {
                                     horizontal-stretch: 1;
                                     label: "Case's name";
                                     Field {
+                                        height: 30px;
                                         text <=> root.pk-name;
                                         focus-token: root.tk-pk-name;
                                         accepted => { root.tk-pk-barcode += 1; }
@@ -611,6 +778,7 @@ export component ProductForm inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Field {
+                                    height: 30px;
                                     text <=> root.pk-barcode;
                                     focus-token: root.tk-pk-barcode;
                                     edited(t) => { root.barcode-changed(); }
@@ -623,6 +791,7 @@ export component ProductForm inherits Rectangle {
                                     active: root.notice == "";
                                 }
                                 OutlineButton {
+                                    height: 30px;
                                     width: 90px;
                                     text: "Generate";
                                     active: root.notice == "";
@@ -636,6 +805,7 @@ export component ProductForm inherits Rectangle {
                                     horizontal-stretch: 1;
                                     label: "Case price";
                                     Select {
+                                        height: 30px;
                                         options: ["Cost + shop profit %", "Pack discount % off the singles", "Typed price"];
                                         index <=> root.pk-mode-index;
                                         active: root.notice == "";
@@ -646,6 +816,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Pack discount %";
                                     Field {
+                                        height: 30px;
                                         text <=> root.pk-discount;
                                         focus-token: root.tk-pk-value;
                                         accepted => { root.save(); }
@@ -658,6 +829,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Case price";
                                     Field {
+                                        height: 30px;
                                         text <=> root.pk-price;
                                         focus-token: root.tk-pk-value;
                                         accepted => { root.save(); }
@@ -680,50 +852,41 @@ export component ProductForm inherits Rectangle {
                     }
                 }
 
-                // ── Case: what it is made of ──
+                // ── Case: what it is made of, and restocking it ──
                 if root.case : Rectangle {
                     border-radius: 8px;
                     border-width: 1px;
                     border-color: Theme.accent;
-                    background: #FFFCF5;
-                    height: case-col.preferred-height;
-                    case-col := VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        Text { text: "CASE / PACK"; color: Theme.accent-dark; font-size: 11px; font-weight: 800; }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Labeled {
-                                horizontal-stretch: 1;
-                                label: "Made of";
-                                Select {
-                                    options: root.made-of-options;
-                                    index <=> root.case-link-index;
-                                    active: root.notice == "";
-                                    selected(i) => { root.case-changed(); }
-                                }
-                            }
+                    background: #FBEEDB;
+                    height: case-row.preferred-height;
+                    case-row := HorizontalLayout {
+                        padding: 10px;
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            spacing: 6px;
                             if root.case-kind == 1 || root.case-kind == 2 : Labeled {
-                                horizontal-stretch: 1;
-                                label: root.case-kind == 1 ? "Single product" : "Variant group";
+                                label: root.case-kind == 1 ? "Parent Single Product" : "Variant Group";
                                 GroupButton {
+                                    height: 32px;
                                     text: root.case-link-name;
                                     placeholder: "Choose…";
                                     active: root.notice == "";
                                     clicked => { root.pick-case-parent(); }
                                 }
                             }
+                            if root.case-hint != "" : Text { text: root.case-hint; color: Theme.muted; font-size: 10px; wrap: word-wrap; }
                             if root.case-kind != 0 : Labeled {
-                                width: 110px;
-                                label: root.unit != "" ? root.unit + " per case" : "Units per case";
+                                label: root.unit != "" ? root.unit + " per case" : "Units per Case";
                                 Field {
+                                    height: 30px;
                                     text <=> root.case-units;
                                     placeholder: "12";
                                     active: root.notice == "";
                                     edited(t) => { root.case-changed(); }
                                 }
                             }
-                        }
 
                         // a new single, cut from this case (this case is the master)
                         if root.case-kind == 0 : VerticalLayout {
@@ -734,6 +897,7 @@ export component ProductForm inherits Rectangle {
                                     width: 110px;
                                     label: root.unit != "" ? root.unit + " in this case" : "Units in this case";
                                     Field {
+                                        height: 30px;
                                         text <=> root.case-units;
                                         focus-token: root.tk-sg-units;
                                         accepted => { root.tk-sg-name += 1; }
@@ -746,6 +910,7 @@ export component ProductForm inherits Rectangle {
                                     horizontal-stretch: 1;
                                     label: "Single's name";
                                     Field {
+                                        height: 30px;
                                         text <=> root.sg-name;
                                         focus-token: root.tk-sg-name;
                                         accepted => { root.tk-sg-barcode += 1; }
@@ -759,6 +924,7 @@ export component ProductForm inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Field {
+                                    height: 30px;
                                     text <=> root.sg-barcode;
                                     focus-token: root.tk-sg-barcode;
                                     edited(t) => { root.barcode-changed(); }
@@ -771,6 +937,7 @@ export component ProductForm inherits Rectangle {
                                     active: root.notice == "" && !root.sg-locked;
                                 }
                                 OutlineButton {
+                                    height: 30px;
                                     width: 90px;
                                     text: "Generate";
                                     active: root.notice == "" && !root.sg-locked;
@@ -784,6 +951,7 @@ export component ProductForm inherits Rectangle {
                                     horizontal-stretch: 1;
                                     label: "Single's price";
                                     Select {
+                                        height: 30px;
                                         options: ["Case price ÷ units, plus a premium %", "My own price for the single"];
                                         index <=> root.sg-mode-index;
                                         active: root.notice == "";
@@ -794,6 +962,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Premium %";
                                     Field {
+                                        height: 30px;
                                         text <=> root.sg-premium;
                                         focus-token: root.tk-sg-value;
                                         accepted => { root.save(); }
@@ -806,6 +975,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Single's price";
                                     Field {
+                                        height: 30px;
                                         text <=> root.sg-price;
                                         focus-token: root.tk-sg-value;
                                         accepted => { root.save(); }
@@ -835,6 +1005,7 @@ export component ProductForm inherits Rectangle {
                                     horizontal-stretch: 1;
                                     label: "Case price";
                                     Select {
+                                        height: 30px;
                                         options: ["Cost + shop profit %", "Pack discount % off the singles", "Typed price"];
                                         index <=> root.case-mode-index;
                                         active: root.notice == "";
@@ -845,6 +1016,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Pack discount %";
                                     Field {
+                                        height: 30px;
                                         text <=> root.case-discount;
                                         placeholder: "10";
                                         active: root.notice == "";
@@ -855,6 +1027,7 @@ export component ProductForm inherits Rectangle {
                                     width: 130px;
                                     label: "Case price";
                                     Field {
+                                        height: 30px;
                                         text <=> root.case-price;
                                         placeholder: "0.00";
                                         active: root.notice == "";
@@ -865,6 +1038,7 @@ export component ProductForm inherits Rectangle {
                             if root.case-kind == 2 : Labeled {
                                 label: "Discount";
                                 Select {
+                                    height: 30px;
                                     options: ["Custom discount (set in Discounts)", "Use the group's discount"];
                                     index <=> root.case-disc-index;
                                     active: root.notice == "";
@@ -872,13 +1046,21 @@ export component ProductForm inherits Rectangle {
                                 }
                             }
                         }
-                        Text {
-                            text: root.case-hint;
-                            color: Theme.muted;
-                            font-size: 10px;
-                            wrap: word-wrap;
-                            visible: root.case-hint != "";
-                            height: root.case-hint == "" ? 0px : self.preferred-height;
+                        }
+                        if root.stock-on && root.stock-saved-case : StockBox {
+                            width: 280px;
+                            by-case: true;
+                            linked: root.stock-linked;
+                            current: root.stock-current;
+                            note: root.stock-note;
+                            preview: root.stock-preview;
+                            feedback: root.stock-feedback;
+                            feedback-ok: root.stock-feedback-ok;
+                            qty <=> root.stock-qty;
+                            reason-index <=> root.stock-reason-index;
+                            reasons: root.stock-reasons;
+                            changed => { root.stock-changed(); }
+                            adjust(add) => { root.stock-adjust(add); }
                         }
                     }
                 }
@@ -891,8 +1073,10 @@ export component ProductForm inherits Rectangle {
                 width: parent.width;
                 height: self.preferred-height;
                 alignment: start;
-                padding: 20px;
-                padding-top: 8px;
+                Divider { }
+                VerticalLayout {
+                padding: 16px;
+                padding-top: 10px;
                 spacing: 8px;
                 // The message sits in a box that is exactly as tall as its text, so a long message
                 // can never squeeze the buttons out of the card (the buttons always stay visible).
@@ -910,35 +1094,26 @@ export component ProductForm inherits Rectangle {
                     }
                 }
 
-                Rectangle { height: 2px; }
                 HorizontalLayout {
                     spacing: 10px;
-                    if root.editing : Rectangle {
+                    if root.editing : Pill {
                         width: 90px;
-                        height: 40px;
-                        border-radius: 8px;
-                        border-width: 1.5px;
-                        border-color: Theme.red-border;
-                        background: del-touch.has-hover ? Theme.red-light : transparent;
-                        Text {
-                            text: "Delete";
-                            color: Theme.red;
-                            font-size: 12px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        del-touch := TouchArea { clicked => { root.delete(); } }
+                        text: "Delete";
+                        fill: Theme.red-light;
+                        ink: Theme.red;
+                        clicked => { root.delete(); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    OutlineButton { width: 100px; text: "Cancel"; clicked => { root.cancel(); } }
-                    AmberButton {
-                        width: 120px;
-                        height: 40px;
-                        text: "Save";
+                    Pill { width: 100px; text: "Cancel"; fill: Theme.dark-2; ink: white; clicked => { root.cancel(); } }
+                    Pill {
+                        width: 160px;
+                        text: "Save Product";
+                        fill: Theme.accent;
+                        ink: Theme.dark;
                         active: root.notice == "";
                         clicked => { root.save(); }
                     }
+                }
                 }
             }
     }

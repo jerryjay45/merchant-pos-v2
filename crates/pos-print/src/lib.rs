@@ -6,6 +6,7 @@
 
 pub mod files;
 pub mod job;
+pub mod logo;
 pub mod manager;
 pub mod queues;
 pub mod service;
