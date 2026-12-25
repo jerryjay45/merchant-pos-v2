@@ -2,18 +2,19 @@
 //! change float, X-report and end of shift. A supervisor or manager signs in once, and everything
 //! done in the menu is recorded under them. It closes by itself after 90 seconds untouched.
 
-use std::collections::HashMap;
-
 use pos_core::{
     parse_cash,
-    receipt_format::{format_session_lines, Biz, CashSummary, GroupTotal, ReportType, SessionReport},
-    ConfigRepository, CountBy, DrawerRepository, ShiftCash, ShiftRepository, TakingsRepository, User,
+    receipt_format::ReportType,
+    DrawerRepository, ShiftRepository, User,
 };
-use pos_print::manager::{drawer_only_job, finish, receipt_job};
+use pos_print::manager::drawer_only_job;
 use slint::ComponentHandle;
 
 use super::{Ask, Env, PrintSettings};
-use crate::TillWindow;
+use crate::{
+    session_report::{print_job, session_label},
+    TillWindow,
+};
 
 const IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
@@ -25,13 +26,6 @@ pub(super) enum CashKind {
 }
 
 /// `C02-0007`: the cashier and how many sessions they have had.
-fn session_label(user_id: Option<i64>, seq: i64) -> String {
-    match user_id {
-        Some(u) => format!("C{u:02}-{seq:04}"),
-        None => format!("{seq:04}"),
-    }
-}
-
 impl Env {
     pub(super) fn open_drawer_pressed(&self, win: &TillWindow) {
         if win.get_paying() || self.till.borrow().ask.is_some() {
@@ -172,94 +166,7 @@ impl Env {
 
     /// Totals so far for this shift. The session stays open.
     fn print_x_report(&self, session: i64) -> Result<(), String> {
-        let text = |e: pos_core::StorageError| e.to_string();
-        let cfg = &*self.ctx.config;
-        let record = self.ctx.users.session_record(session).map_err(text)?;
-        let figures = self.ctx.sales.session_figures(session).map_err(text)?;
-        let settings = PrintSettings::load(cfg).map_err(text)?;
-        let b = cfg.business_details().map_err(text)?;
-        let biz = Biz {
-            name: b.name,
-            subtitle: b.subtitle,
-            address: b.address,
-            phone: b.phone,
-            tax_id: b.tax_id,
-            receipt_footer: Some(b.receipt_footer).filter(|f| !f.is_empty()),
-        };
-        let symbol = self.till.borrow().symbol.clone();
-
-        let mut groups: HashMap<String, (f64, f64)> = HashMap::new();
-        for (product, qty, total) in &figures.lines {
-            let g = groups.entry(self.ctx.products.group_name_of(*product)).or_default();
-            g.0 += qty;
-            g.1 += total;
-        }
-        let mut groups: Vec<GroupTotal> = groups.into_iter().map(|(group_name, (item_count, total_sales))| GroupTotal { group_name, item_count, total_sales }).collect();
-        groups.sort_by(|a, b| b.total_sales.total_cmp(&a.total_sales).then_with(|| a.group_name.cmp(&b.group_name)));
-
-        let name = |id| Some(self.ctx.users.full_name(id)).filter(|n| !n.is_empty());
-        let voided: Vec<_> = figures.voided.into_iter().map(|(mut v, by)| { v.voided_by_name = name(by); v }).collect();
-        let refunds: Vec<_> = figures.refunds.into_iter().map(|(mut r, by)| { r.by_name = name(by); r }).collect();
-
-        let count_by = CountBy::load(cfg).map_err(text)?;
-        let shift = self.ctx.users.shift_state(session).map_err(text)?;
-        let takings = self.ctx.sales.takings(session).map_err(text)?;
-        let (paid_outs, safe_drops) = self.ctx.users.cash_removed(session).map_err(text)?;
-        let dollars = |c: i64| c as f64 / 100.0;
-        let cash = shift.float.map(|float| {
-            let expected = dollars(ShiftCash { float, cash_sales: takings.cash_sales, cash_refunds: takings.cash_refunds, paid_outs, safe_drops }.expected());
-            CashSummary {
-                float: dollars(float),
-                cash_sales: dollars(takings.cash_sales),
-                cash_refunds: dollars(takings.cash_refunds),
-                paid_outs: dollars(paid_outs),
-                safe_drops: dollars(safe_drops),
-                is_open: shift.open,
-                expected,
-                counted: record.counted,
-                pending: !shift.open && record.counted.is_none() && count_by != CountBy::Nobody,
-                count_on: count_by != CountBy::Nobody,
-                variance: record.counted.map_or(0.0, |c| c - expected),
-                counted_by: record.counted_by.clone(),
-                no_sale_opens: record.drawer_opens,
-                cashier_count: record.cashier_count,
-                // the cashier has yet to count: the slip must not show what should be there
-                blind: count_by == CountBy::Cashier && record.cashier_count.is_none() && record.counted.is_none(),
-            }
-        });
-        let now = chrono::Local::now();
-        let printed = now.format("%d/%m/%Y %H:%M").to_string();
-        let lines = format_session_lines(&SessionReport {
-            session: &record.info,
-            totals: &figures.totals,
-            cashier_name: &record.cashier,
-            biz: &biz,
-            opened_by: &record.opened_by,
-            closed_by: &record.closed_by,
-            currency: &symbol,
-            report_type: ReportType::X,
-            group_totals: &groups,
-            voided_receipts: &voided,
-            all_receipts: &[],
-            width: settings.layout.width() as usize,
-            cash: cash.as_ref(),
-            layout: &settings.layout,
-            money: Some(&figures.money),
-            refunds: &refunds,
-            paid_outs: &record.removed,
-            now: &printed,
-        });
-        let prepared = finish(&lines, &settings);
-        // one copy, and never the drawer
-        self.printer.submit(receipt_job(&prepared, &settings, None, Some(1)));
-        if let Some(dir) = &self.ctx.receipts {
-            let label = session_label(record.info.user_id, record.info.cashier_seq.unwrap_or(record.info.id));
-            let file = format!("session_{label}_x_{}.txt", now.format("%Y%m%d_%H%M%S"));
-            let who = pos_print::safe_folder_name(&record.cashier);
-            if let Err(e) = pos_print::save_text_copy(dir, &[&who, "sessions", "x"], &file, &prepared.text) {
-                eprintln!("Could not save the report copy: {e}");
-            }
-        }
+        self.printer.submit(print_job(&self.ctx, session, ReportType::X)?);
         Ok(())
     }
 }

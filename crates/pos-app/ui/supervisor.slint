@@ -8,6 +8,7 @@ import { ItemGroupsPage, ItemGroupRowData } from "item_groups_page.slint";
 import { GroupForm, GroupFormRow } from "group_form.slint";
 import { StockSettingsPage } from "stock_settings_page.slint";
 import { UsersPage, UserDialog, UsersState } from "users_page.slint";
+import { ReportsPage, ReportsState } from "reports_page.slint";
 import { PrinterSetupPage } from "printer_setup_page.slint";
 import { ReceiptPage } from "receipt_page.slint";
 import { PickupPage } from "pickup_page.slint";
@@ -839,6 +840,10 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            if root.current-page == "reports" && root.page-built : ReportsPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.current-page == "users" && root.page-built : UsersPage {
                 width: parent.width;
                 height: parent.height;
@@ -863,7 +868,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if !(root.page-built && (root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
+            if !(root.page-built && (root.current-page == "reports" || root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;

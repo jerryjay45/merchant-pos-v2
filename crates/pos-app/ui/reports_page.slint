@@ -1,0 +1,238 @@
+// Sales > Reports (ui/shared/session_dashboard.py): cashiers on the left, one session's figures
+// and drawer on the right.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { AmberButton, Field, OutlineButton } from "widgets.slint";
+
+export struct RCashier { name: string, role: string }
+export struct RRow { label: string, value: string, strong: bool }
+export struct RBar { label: string, part: float, peak: bool }
+
+export global ReportsState {
+    in property <[RCashier]> cashiers;
+    in property <int> selected: -1;
+    in-out property <string> search;
+    in property <string> header;
+    in property <bool> has-session;
+    in property <bool> is-open;
+    in property <bool> has-cashier;
+    in property <bool> viewing-history;
+    in property <string> sales;
+    in property <string> gct;
+    in property <string> count;
+    in property <string> discounts;
+    in property <[RBar]> hours;
+    in property <[RRow]> groups;
+    in property <[RRow]> top;
+    in property <[RRow]> tender;
+    in property <[RRow]> voids;
+    in property <[RRow]> drawer;
+    // the box on top: "open", "close", "cash", "print"
+    in property <string> dialog;
+    in property <string> d-title;
+    in property <string> d-note;
+    in property <bool> d-has-field;
+    in-out property <string> d-amount;
+    in property <string> d-error;
+    in-out property <int> print-kind;
+    in property <string> message;
+    callback searched();
+    callback pick(int);
+    callback step(int);
+    callback current();
+    callback refresh();
+    callback ask(string);
+    callback confirm();
+    callback cancel();
+}
+
+component Small inherits OutlineButton {
+    height: 32px;
+    horizontal-stretch: 0;
+}
+
+component Panel inherits Rectangle {
+    in property <string> title;
+    in property <[RRow]> rows;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: white;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 7px;
+        alignment: start;
+        Text { text: root.title; color: Theme.text; font-size: 13px; font-weight: 800; }
+        @children
+        for r in root.rows : HorizontalLayout {
+            spacing: 8px;
+            Text { horizontal-stretch: 1; min-width: 0px; text: r.label; color: Theme.text; font-size: 12px; font-weight: r.strong ? 800 : 400; overflow: elide; }
+            Text { text: r.value; color: Theme.text; font-size: 12px; font-weight: r.strong ? 800 : 400; }
+        }
+    }
+}
+
+component Kpi inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <color> ink: Theme.accent-dark;
+    height: 62px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 3px;
+        Text { text: root.title; color: Theme.muted; font-size: 10px; font-weight: 800; }
+        Text { text: root.value; color: root.ink; font-size: 22px; font-weight: 800; }
+    }
+}
+
+export component ReportsPage inherits Rectangle {
+    background: white;
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        // ── cashiers ──
+        Rectangle {
+            width: 220px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                Text { text: "USERS"; color: Theme.muted; font-size: 11px; font-weight: 800; }
+                Field { height: 32px; text <=> ReportsState.search; placeholder: "Search name or role…"; edited(t) => { ReportsState.searched(); } }
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        for c[i] in ReportsState.cashiers : Rectangle {
+                            height: 36px;
+                            background: i == ReportsState.selected ? #FBEEDB : touch.has-hover ? #FAFAF8 : white;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 8px;
+                                spacing: 6px;
+                                Text { horizontal-stretch: 1; min-width: 0px; text: c.name; color: Theme.text; font-size: 12px; overflow: elide; vertical-alignment: center; }
+                                Text { text: c.role; color: Theme.muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                            }
+                            touch := TouchArea { clicked => { ReportsState.pick(i); } }
+                        }
+                    }
+                }
+            }
+        }
+        // ── the session ──
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                Small { width: 34px; text: "‹"; clicked => { ReportsState.step(1); } }
+                Small { width: 34px; text: "›"; clicked => { ReportsState.step(-1); } }
+                Text { horizontal-stretch: 1; min-width: 0px; text: ReportsState.header; color: Theme.text; font-size: 13px; font-weight: 800; vertical-alignment: center; overflow: elide; }
+                if ReportsState.viewing-history : Small { width: 140px; text: "↩ Back to current"; clicked => { ReportsState.current(); } }
+                Small { width: 92px; text: "↻ Refresh"; clicked => { ReportsState.refresh(); } }
+                if ReportsState.is-open : Small { width: 82px; text: "✕ Close"; clicked => { ReportsState.ask("close"); } }
+                if ReportsState.has-cashier && !ReportsState.is-open && !ReportsState.viewing-history : Small { width: 82px; text: "＋ Open"; clicked => { ReportsState.ask("open"); } }
+                if ReportsState.has-session : Small { width: 72px; text: "Cash"; clicked => { ReportsState.ask("cash"); } }
+                if ReportsState.has-session : Small { width: 72px; text: "Print"; clicked => { ReportsState.ask("print"); } }
+            }
+            if ReportsState.message != "" : Text { text: ReportsState.message; color: Theme.accent-dark; font-size: 12px; font-weight: 700; wrap: word-wrap; }
+            if ReportsState.has-session : ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Kpi { title: "TOTAL SALES"; value: ReportsState.sales; }
+                        Kpi { title: "TOTAL GCT"; value: ReportsState.gct; }
+                        Kpi { title: "TRANSACTIONS"; value: ReportsState.count; ink: #2B6CB0; }
+                        Kpi { title: "DISCOUNTS"; value: ReportsState.discounts; ink: Theme.green; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 300px;
+                            alignment: start;
+                            spacing: 8px;
+                            Panel {
+                                title: "Sales Breakdown";
+                                rows: ReportsState.groups;
+                                if ReportsState.hours.length > 0 : HorizontalLayout {
+                                    height: 90px;
+                                    spacing: 4px;
+                                    for h in ReportsState.hours : VerticalLayout {
+                                        alignment: end;
+                                        spacing: 2px;
+                                        Rectangle { height: h.part * 70px; border-radius: 2px; background: h.peak ? Theme.green : #2B6CB0; }
+                                        Text { text: h.label; color: Theme.label; font-size: 10px; horizontal-alignment: center; }
+                                    }
+                                }
+                            }
+                            Panel { title: "Top Selling Items"; rows: ReportsState.top; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 300px;
+                            alignment: start;
+                            spacing: 8px;
+                            Panel { title: "Tender & Financial Summary"; rows: ReportsState.tender; }
+                            if ReportsState.drawer.length > 0 : Panel { title: "Cash Drawer"; rows: ReportsState.drawer; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 300px;
+                            alignment: start;
+                            Panel { title: "Voids & Refunds"; rows: ReportsState.voids; }
+                        }
+                    }
+                }
+            }
+            if !ReportsState.has-session : Rectangle { }
+        }
+    }
+
+    if ReportsState.dialog != "" : Rectangle {
+        background: #00000066;
+        TouchArea { }
+        Rectangle {
+            width: 420px;
+            height: box.preferred-height;
+            background: white;
+            border-radius: 10px;
+            box := VerticalLayout {
+                padding: 18px;
+                spacing: 9px;
+                Text { text: ReportsState.d-title; color: Theme.text; font-size: 15px; font-weight: 800; }
+                if ReportsState.d-note != "" : Text { text: ReportsState.d-note; color: Theme.label; font-size: 12px; wrap: word-wrap; }
+                if ReportsState.d-has-field : Field {
+                    text <=> ReportsState.d-amount;
+                    placeholder: ReportsState.dialog == "print" ? "Copies (1–5)" : "Amount";
+                    init => { self.focus-input(); self.select-all(); }
+                    accepted => { ReportsState.confirm(); }
+                }
+                if ReportsState.dialog == "print" : VerticalLayout {
+                    spacing: 6px;
+                    for name[i] in ["Full Z-Report (every item and total)", "Product Summary (per product)", "Summary Only (totals)"] : Rectangle {
+                        height: 32px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: ReportsState.print-kind == i ? Theme.accent : Theme.border;
+                        background: ReportsState.print-kind == i ? #FBEEDB : white;
+                        Text { x: 10px; text: name; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                        TouchArea { clicked => { ReportsState.print-kind = i; } }
+                    }
+                }
+                if ReportsState.d-error != "" : Text { text: ReportsState.d-error; color: Theme.red; font-size: 12px; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    OutlineButton { text: "Cancel"; clicked => { ReportsState.cancel(); } }
+                    AmberButton { text: "OK"; clicked => { ReportsState.confirm(); } }
+                }
+            }
+        }
+    }
+}
