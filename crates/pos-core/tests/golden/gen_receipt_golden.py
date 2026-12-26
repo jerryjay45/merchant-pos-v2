@@ -122,11 +122,12 @@ def session(**kw):
     s.update(kw)
     return s
 
-SESSIONS = [session(), session(status="open", closed_at=None, user_id=None, cashier_seq=None, id=7), session(user_id=23, cashier_seq=0, id=105, closed_at="", status="OPEN")]
+SESSIONS = [session(), session(status="open", closed_at=None, user_id=None, cashier_seq=None, id=7), session(user_id=23, cashier_seq=0, id=105, closed_at="", status="OPEN"),
+            session(opened_at="2026-10-16 00:05:00", closed_at="2026-10-16 12:30:00"), session(opened_at="2026-10-16 22:00:00", closed_at="2026-10-17 06:00:00")]
 recs = [RECEIPTS["cash"], RECEIPTS["card"], RECEIPTS["split"], rcpt("01-0009", "2026-10-16 15:00:00", "cash", [item("BREAD", 2.5, 600.0)], status="voided"),
         rcpt("01-0010", "2026-10-16 15:30:00", "card", SAMPLE_ITEMS[:1] + [item("BREAD", 1, 600.0)]), RECEIPTS["weighed"], rcpt("01-0012", "2026-10-16 16:00:00", "cash", [item("TEA", 1, 99.99)], status="refunded")]
-MONEY = [None, {"gross": 9810.0, "refunds": 500.0, "gct_net": 204.2, "cash": 7000.0, "card": 2810.0, "exchanges": 0},
-         {"gross": 10.0, "refunds": 25.5, "gct_net": 0.0, "cash": 10.0, "card": 0.0, "exchanges": 2}]
+MONEY = [None, {"gross": 9810.0, "refunds": 500.0, "gct_net": 204.2, "cash": 7000.0, "card": 2810.0, "exchanges": 0, "first_receipt": "01-0001", "last_receipt": "01-0005", "gct_rate": 0.165, "no_sale_opens": 3},
+         {"gross": 10.0, "refunds": 25.5, "gct_net": 0.0, "cash": 10.0, "card": 0.0, "exchanges": 2, "first_receipt": "T01-0007", "last_receipt": "T01-0007", "gct_rate": None}]
 REFUNDS = [{"receipt_number": "01-0001", "amount": 500.0, "reason": "A very long reason that goes on and on past thirty characters", "by_name": "MARIA ELIZABETH VANESSA GONSALVES-BROWNE"},
            {"receipt_number": "01-0002", "amount": 5.0, "reason": None, "by_name": ""}]
 PAID = [{"kind": "paid_out", "amount": 300.0, "reason": "Ice", "recorded_by_name": "SAMPLE SUPERVISOR"},

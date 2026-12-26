@@ -107,6 +107,11 @@ pub struct SessionMoney {
     pub cash: f64,
     pub card: f64,
     pub exchanges: i64,
+    pub first_receipt: Option<String>,
+    pub last_receipt: Option<String>,
+    /// Only when every sale was charged the same known rate (0.165).
+    pub gct_rate: Option<f64>,
+    pub no_sale_opens: i64,
 }
 
 /// A refund this shift paid out.
@@ -756,7 +761,7 @@ fn product_summary_section(totals: &[ProductTotal], currency: &str, w: usize) ->
     if totals.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![line(center("PRODUCT SUMMARY", w), LineKind::Title), line(div(w, '-'), LineKind::Div)];
+    let mut lines = heading("PRODUCT SUMMARY");
     let mut sorted: Vec<&ProductTotal> = totals.iter().collect();
     // a stable sort, highest total first (Python's sorted(..., reverse=True) keeps equal items in order)
     sorted.sort_by(|a, b| b.total.partial_cmp(&a.total).unwrap_or(std::cmp::Ordering::Equal));
@@ -773,23 +778,33 @@ fn signed(v: f64, currency: &str) -> String {
     if v < 0.0 { format!("-{}", cur(v.abs(), currency)) } else { cur(v, currency) }
 }
 
+fn heading(text: &str) -> Vec<Line> {
+    vec![line(text, LineKind::Title)]
+}
+
+fn money_line(label: &str, amount: f64, currency: &str, w: usize, kind: LineKind) -> Line {
+    line(right(label, &signed(amount, currency), w), kind)
+}
+
+/// Float + cash sales - cash refunds - money removed = expected; then what was counted.
 fn cash_drawer_section(c: &CashSummary, currency: &str, w: usize) -> Vec<Line> {
-    let mut lines = vec![line(center("CASH DRAWER", w), LineKind::Title), line(div(w, '-'), LineKind::Div)];
-    lines.push(normal(right("Opening float:", &cur(c.float, currency), w)));
-    lines.push(normal(right("Cash sales:", &cur(c.cash_sales, currency), w)));
+    let money = |label: &str, amount: f64| money_line(label, amount, currency, w, LineKind::Normal);
+    let mut lines = heading("CASH DRAWER");
+    lines.push(money("Opening float:", c.float));
+    lines.push(money("Cash sales:", c.cash_sales));
     if c.cash_refunds != 0.0 {
-        lines.push(normal(right("Cash refunds:", &signed(-c.cash_refunds, currency), w)));
+        lines.push(money("Cash refunds:", -c.cash_refunds));
     }
     if c.paid_outs != 0.0 {
-        lines.push(normal(right("Paid out:", &signed(-c.paid_outs, currency), w)));
+        lines.push(money("Paid out:", -c.paid_outs));
     }
     if c.safe_drops != 0.0 {
-        lines.push(normal(right("Safe drops:", &signed(-c.safe_drops, currency), w)));
+        lines.push(money("Safe drops:", -c.safe_drops));
     }
-    lines.push(line(div(w, '-'), LineKind::Div));
-    lines.push(line(right(if !c.is_open { "Expected cash:" } else { "Expected so far:" }, &cur(c.expected, currency), w), LineKind::Total));
+    let expected = if !c.is_open { "Expected cash:" } else { "Expected so far:" };
+    lines.push(money_line(expected, c.expected, currency, w, LineKind::Total));
     if let Some(count) = c.cashier_count {
-        lines.push(normal(right("Cashier's count:", &cur(count, currency), w)));
+        lines.push(money("Cashier's count:", count));
     }
     match c.counted {
         None => {
@@ -799,25 +814,94 @@ fn cash_drawer_section(c: &CashSummary, currency: &str, w: usize) -> Vec<Line> {
         }
         Some(counted) => {
             let v = c.variance;
-            lines.push(normal(right("Counted cash:", &cur(counted, currency), w)));
+            lines.push(money("Counted cash:", counted));
             let verdict = if v == 0.0 {
-                "BALANCED".to_string()
+                "BALANCED:"
             } else if v > 0.0 {
-                format!("{} OVER", signed(v, currency))
+                "OVER:"
             } else {
-                format!("{} SHORT", signed(v, currency))
+                "SHORT:"
             };
-            lines.push(line(right("Variance:", &verdict, w), LineKind::Total));
+            lines.push(money_line(verdict, v, currency, w, LineKind::Total));
             if let Some(by) = c.counted_by.as_deref().filter(|b| !b.is_empty()) {
                 lines.extend(right_rows("Counted by:", by, w, LineKind::Normal));
             }
         }
     }
-    if c.no_sale_opens != 0 {
-        lines.push(normal(right("No-sale drawer opens:", &c.no_sale_opens.to_string(), w)));
-    }
     lines.push(line(div(w, '-'), LineKind::Div));
     lines
+}
+
+/// Money taken by how it was paid, less the refunds this shift paid = the sales total.
+fn payments_section(m: &SessionMoney, currency: &str, w: usize) -> Vec<Line> {
+    let money = |label: &str, amount: f64| money_line(label, amount, currency, w, LineKind::Normal);
+    let mut lines = heading("PAYMENTS");
+    lines.push(money("Cash:", m.cash));
+    lines.push(money("Card:", m.card));
+    if m.refunds != 0.0 {
+        lines.push(money("Refunds paid:", -m.refunds));
+    }
+    lines.push(money_line("Total:", m.cash + m.card - m.refunds, currency, w, LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines
+}
+
+/// To cents, the way Python's `round(x, 2)` does it.
+fn to_2dp(v: f64) -> f64 {
+    format!("{v:.2}").parse().unwrap_or(v)
+}
+
+/// Gross (before GCT) - discounts - returns = net; net + GCT = TOTAL. Worked backwards from the
+/// total so the printed lines always add up.
+fn sales_section(t: &SessionTotals, m: Option<&SessionMoney>, currency: &str, w: usize) -> Vec<Line> {
+    let discounts = to_2dp(t.total_discount);
+    let refunds = m.map_or(0.0, |m| m.refunds);
+    let gct = to_2dp(m.map_or(t.total_gct, |m| m.gct_net));
+    let total = to_2dp(t.total_sales - refunds);
+    let net = to_2dp(total - gct);
+    let returns = to_2dp(refunds - (t.total_gct - gct)); // refunds without their GCT
+    let gross = to_2dp(net + discounts + returns);
+    let money = |label: &str, amount: f64| money_line(label, amount, currency, w, LineKind::Normal);
+
+    let mut lines = heading("SALES");
+    lines.extend(right_rows("Gross sales (before GCT):", &cur(gross, currency), w, LineKind::Normal));
+    if discounts != 0.0 {
+        lines.push(money("Discounts:", -discounts));
+    }
+    if returns != 0.0 {
+        lines.extend(right_rows("Returns (before GCT):", &signed(-returns, currency), w, LineKind::Normal));
+    }
+    lines.push(money("Net sales:", net));
+    let label = match m.and_then(|m| m.gct_rate).filter(|r| *r != 0.0) {
+        Some(rate) => format!("GCT ({}%):", rate_text((rate * 10_000.0).round() / 100.0)),
+        None => "GCT:".to_string(),
+    };
+    lines.push(money(&label, gct));
+    lines.push(money_line("TOTAL:", total, currency, w, LineKind::Total));
+    lines.push(line(div(w, '-'), LineKind::Div));
+    lines
+}
+
+/// One "Shift:" line when it opened and closed on the same day, else Opened / Closed.
+fn shift_rows(s: &SessionInfo, w: usize) -> Vec<Line> {
+    let closed = s.closed_at.as_deref().filter(|c| !c.is_empty());
+    let twelve = |hhmm: &str| {
+        let (hour, minute) = (two(&hhmm[0..2]).unwrap_or(0), &hhmm[3..5]);
+        let shown = if hour % 12 == 0 { 12 } else { hour % 12 };
+        format!("{shown:02}:{minute} {}", if hour < 12 { "AM" } else { "PM" })
+    };
+    // parsed times read "16/10/2026 16:45"
+    if let Some((a, z)) = parse_ts(&s.opened_at).zip(closed.and_then(parse_ts)) {
+        if a[..10] == z[..10] {
+            let text = format!("{} {}-{}", &a[..5], twelve(&a[11..]), twelve(&z[11..]));
+            return right_rows("Shift:", &text, w, LineKind::Normal);
+        }
+    }
+    let mut rows = right_rows("Opened:", &ts(&s.opened_at), w, LineKind::Normal);
+    if let Some(closed) = closed {
+        rows.extend(right_rows("Closed:", &ts(closed), w, LineKind::Normal));
+    }
+    rows
 }
 
 /// The session number people see and print: `C02-0007` (the cashier's id and how many sessions that
@@ -856,156 +940,88 @@ pub struct SessionReport<'a> {
 pub fn format_session_lines(rep: &SessionReport<'_>) -> Vec<Line> {
     let (w, currency, t) = (rep.width, rep.currency, rep.totals);
     let mut lines = header(rep.biz, w, rep.layout);
+    let blind = rep.cash.is_some_and(|c| c.blind); // the cashier has not counted yet
+    let (full, products_only) = (rep.report_type == ReportType::Full, rep.report_type == ReportType::Products);
     let title = match rep.report_type {
         ReportType::Full => "FULL Z-REPORT",
         ReportType::Products => "PRODUCT SUMMARY REPORT",
         ReportType::X => "X-REPORT (SESSION STILL OPEN)",
-        ReportType::Summary => "SESSION SUMMARY",
+        ReportType::Summary => "SHIFT SUMMARY",
     };
     lines.push(line(center(title, w), LineKind::Title));
     lines.push(line(div(w, '-'), LineKind::Div));
     lines.push(normal(right("Session #:", &session_label(rep.session), w)));
     lines.extend(right_rows("Cashier:", rep.cashier_name, w, LineKind::Normal));
-    lines.push(normal(right("Opened:", &ts(&rep.session.opened_at), w)));
-    if let Some(closed) = rep.session.closed_at.as_deref().filter(|c| !c.is_empty()) {
-        lines.push(normal(right("Closed:", &ts(closed), w)));
-    }
     if !rep.opened_by.is_empty() {
-        lines.extend(right_rows("Opened By:", rep.opened_by, w, LineKind::Normal));
+        lines.extend(right_rows("Opened by:", rep.opened_by, w, LineKind::Normal));
     }
     if !rep.closed_by.is_empty() {
-        lines.extend(right_rows("Closed By:", rep.closed_by, w, LineKind::Normal));
+        lines.extend(right_rows("Closed by:", rep.closed_by, w, LineKind::Normal));
     }
-    lines.push(normal(right("Status:", &capitalize(&rep.session.status), w)));
-    lines.push(line(div(w, '-'), LineKind::Div));
-
-    // transaction counts
-    lines.push(line(center("TRANSACTIONS", w), LineKind::Title));
-    lines.push(line(div(w, '-'), LineKind::Div));
-    let (txn, void, refd) = (t.transaction_count, t.voided_count, t.refunded_count);
-    lines.push(normal(right("Completed:", &(txn - void - refd).to_string(), w)));
-    lines.push(normal(right("Voided:", &void.to_string(), w)));
-    lines.push(normal(right("Refunded:", &refd.to_string(), w)));
-    lines.push(normal(right("Total:", &txn.to_string(), w)));
-    lines.push(line(div(w, '-'), LineKind::Div));
-
-    // products-only report: straight to the product summary
-    if rep.report_type == ReportType::Products && !rep.all_receipts.is_empty() {
-        lines.extend(product_summary_section(&compute_product_totals(rep.all_receipts), currency, w));
+    lines.extend(shift_rows(rep.session, w));
+    if let Some(first) = rep.money.and_then(|m| m.first_receipt.as_deref()).filter(|f| !f.is_empty()) {
+        let last = rep.money.and_then(|m| m.last_receipt.as_deref()).unwrap_or(first);
+        let range = if first == last { first.to_string() } else { format!("{first} to {last}") };
+        lines.extend(right_rows("Receipts:", &range, w, LineKind::Normal));
     }
+    lines.push(line(div(w, '-'), LineKind::Div));
 
-    // full report: line items per receipt
-    if rep.report_type == ReportType::Full && !rep.all_receipts.is_empty() {
-        lines.push(line(center("LINE ITEMS", w), LineKind::Title));
-        lines.push(line(div(w, '-'), LineKind::Div));
-        for r in rep.all_receipts.iter().filter(|r| r.status != "voided") {
-            lines.push(normal(format!("  {}  {}", r.receipt_number, ts(&r.created_at))));
-            for item in &r.items {
-                let total = cur(item.line_total, currency);
-                for row in item_rows(&item.product_name, item.quantity, item.unit.as_deref(), &total, w) {
-                    lines.push(normal(row));
-                }
-            }
-            lines.push(normal(right("  Receipt Total:", &cur(r.total, currency), w)));
-            lines.push(normal(""));
+    if !products_only {
+        if let Some(m) = rep.money.filter(|_| !blind) {
+            lines.extend(payments_section(m, currency, w));
         }
-        lines.push(line(div(w, '-'), LineKind::Div));
-    }
-
-    // sales totals
-    lines.push(line(center("SALES TOTALS", w), LineKind::Title));
-    lines.push(line(div(w, '-'), LineKind::Div));
-    let discount = t.total_discount;
-    let (sales, gct, paid_back) = match rep.money {
-        Some(m) => (m.gross, m.gct_net, m.refunds),
-        None => (t.total_sales, t.total_gct, 0.0),
-    };
-    let net = sales - paid_back;
-    lines.extend(right_rows("Subtotal (ex-GCT):", &cur(net - gct, currency), w, LineKind::Normal));
-    lines.push(normal(right("GCT Collected:", &cur(gct, currency), w)));
-    if discount > 0.0 {
-        lines.push(normal(right("Discounts Given:", &format!("-{}", cur(discount, currency)), w)));
-    }
-    lines.push(line(div(w, '-'), LineKind::Div));
-    lines.push(line(right("GROSS SALES:", &cur(sales, currency), w), LineKind::Total));
-    if let Some(m) = rep.money {
-        lines.push(normal(right("Refunds:", &signed(-paid_back, currency), w)));
-        lines.push(line(right("NET SALES:", &signed(net, currency), w), LineKind::Total));
-        if m.exchanges != 0 {
+        if let Some(cash) = rep.cash {
+            if blind {
+                lines.extend(heading("CASH DRAWER"));
+                lines.extend(wrap("Cash figures are shown after the cashier counts.", w, 0).into_iter().map(normal));
+                lines.push(line(div(w, '-'), LineKind::Div));
+            } else {
+                lines.extend(cash_drawer_section(cash, currency, w));
+            }
+        }
+        lines.push(normal(right("Transactions:", &t.transaction_count.to_string(), w)));
+        lines.push(normal(right("Voids:", &t.voided_count.to_string(), w)));
+        if let Some(m) = rep.money.filter(|m| m.exchanges != 0) {
             lines.push(normal(right("Exchanges:", &m.exchanges.to_string(), w)));
         }
+        let opens = rep.money.map(|m| m.no_sale_opens).filter(|n| *n != 0).or_else(|| rep.cash.map(|c| c.no_sale_opens)).unwrap_or(0);
+        if opens != 0 {
+            lines.push(normal(right("No-sale opens:", &opens.to_string(), w)));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
     }
-    lines.push(line(div(w, '-'), LineKind::Div));
 
-    let blind = rep.cash.is_some_and(|c| c.blind);
-    let money_slip = rep.money.filter(|_| rep.report_type != ReportType::Products);
-    if let Some(m) = money_slip {
-        if !blind {
-            lines.push(line(center("PAYMENTS", w), LineKind::Title));
-            lines.push(line(div(w, '-'), LineKind::Div));
-            lines.push(normal(right("Cash sales:", &cur(m.cash, currency), w)));
-            lines.push(normal(right("Card sales:", &cur(m.card, currency), w)));
-            lines.push(line(div(w, '-'), LineKind::Div));
-        }
-        let narrow = 10.max(w.saturating_sub(4));
-        if !rep.refunds.is_empty() {
-            lines.push(line(center("REFUNDS PAID", w), LineKind::Title));
-            lines.push(line(div(w, '-'), LineKind::Div));
-            for r in rep.refunds {
-                lines.extend(right_rows(&format!("  {}", r.receipt_number), &cur(r.amount, currency), w, LineKind::Normal));
-                let reason = r.reason.as_deref().filter(|x| !x.is_empty()).map(|x| format!("Reason: {}", slice(x, 0, 30)));
-                let by = r.by_name.as_deref().filter(|x| !x.is_empty()).map(|x| format!("By: {x}"));
-                for detail in reason.into_iter().chain(by) {
-                    for part in wrap(&detail, narrow, 0) {
-                        lines.push(normal(format!("    {}", lstrip(&part))));
-                    }
-                }
-            }
-            lines.push(line(div(w, '-'), LineKind::Div));
-        }
-        if !rep.paid_outs.is_empty() {
-            lines.push(line(center("CASH REMOVED", w), LineKind::Title));
-            lines.push(line(div(w, '-'), LineKind::Div));
-            for p in rep.paid_outs {
-                let what = if p.safe_drop { "  Safe drop" } else { "  Paid out" };
-                lines.extend(right_rows(what, &cur(p.amount, currency), w, LineKind::Normal));
-                let who = p.recorded_by_name.as_deref().filter(|x| !x.is_empty()).map(|x| format!(" ({x})")).unwrap_or_default();
-                for part in wrap(&format!("{}{who}", p.reason), narrow, 0) {
+    // detail: refunds and money removed, then voids
+    let narrow = 10.max(w.saturating_sub(4));
+    if full && rep.money.is_some() && !rep.refunds.is_empty() {
+        lines.extend(heading("REFUNDS PAID"));
+        for r in rep.refunds {
+            lines.extend(right_rows(&format!("  {}", r.receipt_number), &cur(r.amount, currency), w, LineKind::Normal));
+            let reason = r.reason.as_deref().filter(|x| !x.is_empty()).map(|x| format!("Reason: {}", slice(x, 0, 30)));
+            let by = r.by_name.as_deref().filter(|x| !x.is_empty()).map(|x| format!("By: {x}"));
+            for detail in reason.into_iter().chain(by) {
+                for part in wrap(&detail, narrow, 0) {
                     lines.push(normal(format!("    {}", lstrip(&part))));
                 }
             }
-            lines.push(line(div(w, '-'), LineKind::Div));
-        }
-    }
-
-    if let Some(cash) = rep.cash.filter(|_| rep.report_type != ReportType::Products) {
-        if blind {
-            lines.push(line(center("CASH DRAWER", w), LineKind::Title));
-            lines.push(line(div(w, '-'), LineKind::Div));
-            lines.extend(wrap("Cash figures are shown after the cashier counts.", w, 0).into_iter().map(normal));
-            lines.push(line(div(w, '-'), LineKind::Div));
-        } else {
-            lines.extend(cash_drawer_section(cash, currency, w));
-        }
-    }
-
-    if rep.report_type == ReportType::Full && !rep.group_totals.is_empty() {
-        lines.push(line(center("SALES BY GROUP", w), LineKind::Title));
-        lines.push(line(div(w, '-'), LineKind::Div));
-        for g in rep.group_totals {
-            let label = format!("{} ({} items)", g.group_name, fmt_qty(g.item_count));
-            lines.extend(right_rows(&label, &cur(g.total_sales, currency), w, LineKind::Normal));
         }
         lines.push(line(div(w, '-'), LineKind::Div));
     }
-
-    if rep.report_type == ReportType::Full && !rep.all_receipts.is_empty() {
-        lines.extend(product_summary_section(&compute_product_totals(rep.all_receipts), currency, w));
-    }
-
-    if !rep.voided_receipts.is_empty() {
-        lines.push(line(center("VOIDED TRANSACTIONS", w), LineKind::Title));
+    // without a float there is no drawer block to show the totals, so every report lists them
+    if !rep.paid_outs.is_empty() && !products_only && (full || rep.cash.is_none()) {
+        lines.extend(heading("CASH REMOVED"));
+        for p in rep.paid_outs {
+            let what = if p.safe_drop { "  Safe drop" } else { "  Paid out" };
+            lines.extend(right_rows(what, &cur(p.amount, currency), w, LineKind::Normal));
+            let who = p.recorded_by_name.as_deref().filter(|x| !x.is_empty()).map(|x| format!(" ({x})")).unwrap_or_default();
+            for part in wrap(&format!("{}{who}", p.reason), narrow, 0) {
+                lines.push(normal(format!("    {}", lstrip(&part))));
+            }
+        }
         lines.push(line(div(w, '-'), LineKind::Div));
+    }
+    if full && !rep.voided_receipts.is_empty() {
+        lines.extend(heading("VOIDED TRANSACTIONS"));
         for v in rep.voided_receipts {
             let label = format!("  {}  {}", v.receipt_number, ts(&v.created_at));
             let amount = cur(v.total, currency);
@@ -1032,12 +1048,39 @@ pub fn format_session_lines(rep: &SessionReport<'_>) -> Vec<Line> {
         let voided_total: f64 = rep.voided_receipts.iter().map(|v| v.total).sum();
         lines.push(normal(right("Total voided:", &cur(voided_total, currency), w)));
         lines.push(line(div(w, '-'), LineKind::Div));
-    } else if void > 0 {
-        lines.push(normal(center(&format!("({void} voided transaction{} — no details)", if void != 1 { "s" } else { "" }), w)));
-        lines.push(line(div(w, '-'), LineKind::Div));
     }
 
-    if money_slip.is_some() {
+    // detail: what was sold
+    if full && !rep.all_receipts.is_empty() {
+        lines.extend(heading("LINE ITEMS"));
+        for r in rep.all_receipts.iter().filter(|r| r.status != "voided") {
+            lines.push(normal(slice(&format!("  {}  {}", r.receipt_number, ts(&r.created_at)), 0, w)));
+            for item in &r.items {
+                let total = cur(item.line_total, currency);
+                for row in item_rows(&item.product_name, item.quantity, item.unit.as_deref(), &total, w) {
+                    lines.push(normal(row));
+                }
+            }
+            lines.push(normal(right("  Receipt Total:", &cur(r.total, currency), w)));
+            lines.push(normal(""));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
+    }
+    if full && !rep.group_totals.is_empty() {
+        lines.extend(heading("SALES BY GROUP"));
+        for g in rep.group_totals {
+            let label = format!("{} ({} items)", g.group_name, fmt_qty(g.item_count));
+            lines.extend(right_rows(&label, &cur(g.total_sales, currency), w, LineKind::Normal));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
+    }
+    if (full || products_only) && !rep.all_receipts.is_empty() {
+        lines.extend(product_summary_section(&compute_product_totals(rep.all_receipts), currency, w));
+    }
+
+    lines.extend(sales_section(t, rep.money, currency, w));
+
+    if rep.money.is_some() && !products_only {
         for role in ["Cashier", "Supervisor"] {
             lines.push(normal(""));
             lines.push(normal(format!("{role}: {}", "_".repeat(w)).chars().take(w).collect::<String>()));

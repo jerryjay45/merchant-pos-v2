@@ -191,6 +191,10 @@ fn every_receipt_the_python_formatter_prints_comes_out_the_same() {
                         cash: num(&m["cash"]),
                         card: num(&m["card"]),
                         exchanges: m["exchanges"].as_i64().unwrap_or(0),
+                        first_receipt: opt(&m["first_receipt"]),
+                        last_receipt: opt(&m["last_receipt"]),
+                        gct_rate: m["gct_rate"].as_f64(),
+                        no_sale_opens: m["no_sale_opens"].as_i64().unwrap_or(0),
                     }
                 });
                 let refunds: Vec<RefundPaid> = list(&a["refunds"])

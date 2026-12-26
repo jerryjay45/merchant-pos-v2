@@ -1,0 +1,241 @@
+//! Sales > Transactions: find any receipt, see its lines, print it again.
+
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use pos_core::{
+    fmt_qty, format_money,
+    print_settings::PrintSettings,
+    receipt_format::{format_sale_lines, Biz, Receipt},
+    user_admin::UserAdminRepository,
+    ConfigRepository,
+};
+use pos_print::{
+    logo::Logo,
+    manager::{finish, receipt_job},
+};
+use slint::{ComponentHandle, ModelRc, VecModel, Weak};
+
+use crate::{printing::Printing, supervisor::Ctx, SupervisorWindow, TransactionsState, TxLine, TxRow};
+
+const PER_PAGE: i64 = 50;
+const STATUSES: [&str; 4] = ["", "completed", "voided", "refunded"];
+
+#[derive(Default)]
+struct State {
+    /// What the list was last searched for (the box may hold something newer).
+    search: String,
+    status: usize,
+    page: i64,
+    ids: Vec<i64>,
+    /// The receipt shown on the right.
+    shown: Option<i64>,
+}
+
+#[derive(Clone)]
+struct Env {
+    weak: Weak<SupervisorWindow>,
+    ctx: Arc<Ctx>,
+    state: Rc<RefCell<State>>,
+    printing: Rc<Printing>,
+}
+
+#[derive(Clone)]
+pub struct Transactions(Env);
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+impl Env {
+    fn symbol(&self) -> String {
+        self.ctx.config.get("currency_symbol").ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| "$".into())
+    }
+
+    fn money(&self, amount: f64) -> String {
+        format_money(pos_core::to_cents(amount), &self.symbol())
+    }
+
+    fn list(&self, win: &SupervisorWindow) {
+        let s = win.global::<TransactionsState>();
+        let (search, status, page) = {
+            let st = self.state.borrow();
+            (st.search.clone(), st.status, st.page)
+        };
+        // users live in another database: match the names here
+        let users = self.ctx.users.list_users().unwrap_or_default();
+        let wanted = search.trim().to_lowercase();
+        let cashiers: Vec<i64> =
+            users.iter().filter(|u| !wanted.is_empty() && u.full_name.to_lowercase().contains(&wanted)).map(|u| u.id).collect();
+        let (count, rows) = match self.ctx.sales.receipt_page(&search, &cashiers, STATUSES[status], page * PER_PAGE, PER_PAGE) {
+            Ok(r) => r,
+            Err(e) => return s.set_message(format!("Could not read the receipts: {e}").into()),
+        };
+        self.state.borrow_mut().ids = rows.iter().map(|r| r.id).collect();
+        let shown = self.state.borrow().shown;
+        s.set_selected(rows.iter().position(|r| Some(r.id) == shown).map_or(-1, |i| i as i32));
+        let list: Vec<TxRow> = rows
+            .iter()
+            .map(|r| TxRow {
+                number: r.number.as_str().into(),
+                cashier: users.iter().find(|u| Some(u.id) == r.user_id).map(|u| u.full_name.as_str()).unwrap_or("—").into(),
+                date: r.created_at.get(0..10).unwrap_or("").into(),
+                time: r.created_at.get(11..19).unwrap_or("").into(),
+                total: self.money(r.total).into(),
+                status: capitalised(&r.status).into(),
+            })
+            .collect();
+        s.set_rows(ModelRc::new(VecModel::from(list)));
+        let pages = ((count + PER_PAGE - 1) / PER_PAGE).max(1);
+        s.set_page_label(format!("Page {} of {pages}  ({count} transactions)", page + 1).into());
+        s.set_has_prev(page > 0);
+        s.set_has_next(page + 1 < pages);
+    }
+
+    /// The receipt with its cashier's name, as it goes on paper.
+    fn read(&self, id: i64) -> Result<Receipt, String> {
+        let (mut receipt, user) = self.ctx.sales.receipt(id).map_err(|e| e.to_string())?.ok_or("That receipt is no longer there.")?;
+        receipt.cashier_name = Some(self.ctx.users.full_name(user)).filter(|n| !n.is_empty());
+        Ok(receipt)
+    }
+
+    fn detail(&self, win: &SupervisorWindow) {
+        let s = win.global::<TransactionsState>();
+        let shown = self.state.borrow().shown;
+        let receipt = shown.and_then(|id| self.read(id).map_err(|e| s.set_message(e.into())).ok());
+        let Some(r) = receipt else {
+            s.set_title("".into());
+            s.set_meta("".into());
+            s.set_totals("".into());
+            s.set_lines(ModelRc::default());
+            return;
+        };
+        let lines: Vec<TxLine> = r
+            .items
+            .iter()
+            .map(|i| {
+                let unit = i.unit.clone().unwrap_or_default();
+                TxLine {
+                    name: i.product_name.as_str().into(),
+                    qty: format!("{}{}{unit}", fmt_qty(i.quantity), if unit.is_empty() { "" } else { " " }).into(),
+                    price: self.money(i.unit_price).into(),
+                    total: self.money(i.line_total).into(),
+                }
+            })
+            .collect();
+        s.set_lines(ModelRc::new(VecModel::from(lines)));
+        s.set_title(format!("Receipt {}", r.receipt_number).into());
+        s.set_meta(
+            format!(
+                "Cashier: {}\nDate: {}\nStatus: {}  ·  Paid by {}",
+                r.cashier_name.as_deref().unwrap_or("—"),
+                r.created_at.get(0..16).unwrap_or(&r.created_at),
+                capitalised(&r.status),
+                r.payment_method
+            )
+            .into(),
+        );
+        let discount = if r.discount_amount > 0.0 { format!("  |  Discount: -{}", self.money(r.discount_amount)) } else { String::new() };
+        s.set_totals(
+            format!("Subtotal: {}  |  GCT: {}{discount}  |  Total: {}", self.money(r.subtotal), self.money(r.gct_amount), self.money(r.total)).into(),
+        );
+    }
+
+    /// Prints the receipt again: no drawer, no pickup ticket; a text copy is kept.
+    fn reprint(&self, id: i64) -> Result<String, String> {
+        let text = |e: pos_core::StorageError| e.to_string();
+        let cfg = &*self.ctx.config;
+        let r = self.read(id)?;
+        let settings = PrintSettings::load(cfg).map_err(text)?;
+        let b = cfg.business_details().map_err(text)?;
+        let biz = Biz {
+            name: b.name,
+            subtitle: b.subtitle,
+            address: b.address,
+            phone: b.phone,
+            tax_id: b.tax_id,
+            receipt_footer: Some(b.receipt_footer).filter(|f| !f.is_empty()),
+        };
+        let lines = format_sale_lines(&r, &biz, &self.symbol(), settings.layout.width() as usize, &settings.layout);
+        let prepared = finish(&lines, &settings);
+        let mut job = receipt_job(&prepared, &settings, None, None);
+        job.logo = Logo::load(cfg).print_bytes();
+        self.printing.submit(job);
+        if let Some(dir) = &self.ctx.receipts {
+            let who = pos_print::safe_folder_name(r.cashier_name.as_deref().unwrap_or(""));
+            let file = format!("reprint_{}_{}.txt", pos_print::safe_num(&r.receipt_number), chrono::Local::now().format("%Y%m%d_%H%M%S"));
+            if let Err(e) = pos_print::save_text_copy(dir, &[&who, "transactions"], &file, &prepared.text) {
+                eprintln!("Could not save the receipt copy: {e}");
+            }
+        }
+        Ok(format!("Receipt {} sent to the printer.", r.receipt_number))
+    }
+}
+
+impl Transactions {
+    /// Opening the page shows what is stored now.
+    pub fn load(&self, win: &SupervisorWindow) {
+        win.global::<TransactionsState>().set_message("".into());
+        self.0.list(win);
+        self.0.detail(win);
+    }
+}
+
+pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>) -> Transactions {
+    let env = Env { weak: win.as_weak(), ctx, state: Default::default(), printing };
+    let s = win.global::<TransactionsState>();
+    macro_rules! on {
+        ($setter:ident, |$e:ident, $w:ident $(, $a:ident)*| $body:expr) => {{
+            let env = env.clone();
+            s.$setter(move |$($a),*| {
+                if let Some($w) = env.weak.upgrade() {
+                    let $e = &env;
+                    $body
+                }
+            });
+        }};
+    }
+    on!(on_run_search, |e, w| {
+        let search = w.global::<TransactionsState>().get_search().to_string();
+        {
+            let mut st = e.state.borrow_mut();
+            st.search = search;
+            st.page = 0;
+        }
+        w.global::<TransactionsState>().set_message("".into());
+        e.list(&w);
+    });
+    on!(on_set_status, |e, w, i| {
+        {
+            let mut st = e.state.borrow_mut();
+            st.status = (i.max(0) as usize).min(STATUSES.len() - 1);
+            st.page = 0;
+        }
+        w.global::<TransactionsState>().set_status(i);
+        e.list(&w);
+    });
+    on!(on_page, |e, w, by| {
+        {
+            let mut st = e.state.borrow_mut();
+            st.page = (st.page + i64::from(by)).max(0);
+        }
+        e.list(&w);
+    });
+    on!(on_pick, |e, w, i| {
+        let id = e.state.borrow().ids.get(i as usize).copied();
+        if id.is_some() {
+            e.state.borrow_mut().shown = id;
+            w.global::<TransactionsState>().set_selected(i);
+            w.global::<TransactionsState>().set_message("".into());
+            e.detail(&w);
+        }
+    });
+    on!(on_reprint, |e, w| {
+        let shown = e.state.borrow().shown;
+        if let Some(id) = shown {
+            let message = e.reprint(id).unwrap_or_else(|err| format!("Could not reprint: {err}"));
+            w.global::<TransactionsState>().set_message(message.into());
+        }
+    });
+    Transactions(env)
+}

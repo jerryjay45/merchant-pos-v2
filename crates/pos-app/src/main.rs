@@ -31,6 +31,9 @@ mod product_stock;
 mod quick_keys;
 mod supervisor;
 mod till;
+mod reports;
+mod transactions;
+mod session_report;
 
 slint::include_modules!();
 
@@ -387,6 +390,9 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 
 #[cfg(test)]
 mod ui_tests {
+    use crate::ReportsState;
+    use crate::TransactionsState;
+    use slint::ComponentHandle as _;
     use std::sync::Arc;
 
     use slint::Model;
@@ -407,6 +413,7 @@ mod ui_tests {
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
         (win, ctx)
     }
 
@@ -786,6 +793,134 @@ mod ui_tests {
         }
     }
 
+    fn reports_open_close_count_and_print_a_cashiers_session() {
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository, SalesRepository, ShiftRepository};
+        init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
+        });
+        ctx.config.set("cash_drawer_count_by", "supervisor").unwrap();
+        ctx.config.set("cash_drawer_float", "50").unwrap();
+        let boss = ctx.users.add_user("Boss", "boss", "h", Role::Manager, true).unwrap();
+        let sam = ctx.users.add_user("Sam", "sam", "h", Role::Cashier, true).unwrap();
+        let me = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx.clone(), || {}).unwrap();
+        win.invoke_area_selected("sales".into());
+        assert_eq!(win.get_current_page().to_string(), "reports");
+        let s = win.global::<ReportsState>();
+        s.set_search("sam".into());
+        s.invoke_searched();
+        s.invoke_pick(0);
+        assert!(s.get_header().contains("No sessions"), "{}", s.get_header());
+
+        s.invoke_ask("open".into());
+        assert_eq!(s.get_d_amount().to_string(), "50.00");
+        s.invoke_confirm();
+        s.invoke_confirm();
+        assert!(s.get_is_open(), "{}", s.get_d_error());
+        let session = ctx.users.open_shift(sam).unwrap().unwrap();
+        let mut sale = empty_sale();
+        sale.user_id = sam;
+        sale.session_id = session;
+        sale.total = 1000;
+        sale.subtotal = 1000;
+        sale.method = pos_core::PayMethod::Cash;
+        sale.tender = pos_core::Tender { cash: Some(1000), card: None, change: 0 };
+        sale.lines = vec![pos_core::SaleLine { product_id: 0, barcode: "MISC".into(), name: "CAKE".into(), qty: 1.0, unit: None, unit_price: 1000, discount: 0, gct: 0, total: 1000 }];
+        ctx.sales.save_sale(&sale, "T01").unwrap();
+        s.invoke_refresh();
+        assert_eq!((s.get_sales().to_string(), s.get_count().to_string()), ("$10.00".into(), "1".into()));
+        assert!(s.get_top().row_data(0).unwrap().label.contains("CAKE"));
+
+        // closing asks for the count, which is compared with float + cash sales
+        s.invoke_ask("close".into());
+        s.invoke_confirm();
+        assert!(!s.get_is_open());
+        assert_eq!(s.get_dialog().to_string(), "cash", "{}", s.get_d_error());
+        assert!(s.get_d_note().contains("$60.00"), "{}", s.get_d_note());
+        s.set_d_amount("59".into());
+        s.invoke_confirm();
+        let drawer: Vec<String> = s.get_drawer().iter().map(|r| format!("{} {}", r.label, r.value)).collect();
+        assert!(drawer.iter().any(|r| r.contains("Variance") && r.contains("short")), "{drawer:?}");
+
+        s.invoke_ask("print".into());
+        s.invoke_confirm();
+        for _ in 0..100 {
+            if !paper.mock.jobs().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
+        assert!(printed.contains("Z-REPORT") && printed.contains("CAKE"), "{printed}");
+    }
+
+    fn transactions_searches_filters_pages_and_reprints() {
+        use pos_core::{user_admin::UserAdminRepository, SalesRepository};
+        init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
+        });
+        let boss = ctx.users.add_user("Boss", "boss", "h", Role::Manager, true).unwrap();
+        let sam = ctx.users.add_user("Sam", "sam", "h", Role::Cashier, true).unwrap();
+        for i in 0..52 {
+            let mut sale = empty_sale();
+            sale.user_id = if i == 0 { sam } else { boss };
+            sale.total = 1000 + i;
+            sale.lines = vec![pos_core::SaleLine { product_id: 0, barcode: "MISC".into(), name: format!("ITEM {i}"), qty: 2.5, unit: Some("lb".into()), unit_price: 400, discount: 0, gct: 0, total: 1000 }];
+            ctx.sales.save_sale(&sale, "T01").unwrap();
+        }
+        let me = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx, || {}).unwrap();
+        win.invoke_area_selected("sales".into());
+        win.invoke_page_selected("transactions".into());
+        let s = win.global::<TransactionsState>();
+        assert_eq!(s.get_rows().row_count(), 50);
+        assert_eq!(s.get_rows().row_data(0).unwrap().number.to_string(), "T01-0052");
+        s.invoke_page(1);
+        assert_eq!(s.get_rows().row_count(), 2);
+        assert!(s.get_has_prev() && !s.get_has_next());
+
+        let find = |text: &str| {
+            s.set_search(text.into());
+            s.invoke_run_search();
+            s.get_rows().row_count()
+        };
+        assert_eq!(find("sam"), 1);
+        assert_eq!(find("0052"), 1);
+        assert_eq!(find("1999-01-01"), 0);
+        assert_eq!(find("%"), 0);
+        assert_eq!(find(""), 50);
+        s.invoke_set_status(2);
+        assert_eq!(s.get_rows().row_count(), 0);
+        s.invoke_set_status(0);
+
+        s.invoke_pick(0);
+        assert_eq!(s.get_title().to_string(), "Receipt T01-0052");
+        assert_eq!(s.get_lines().row_data(0).unwrap().qty.to_string(), "2.5 lb");
+        s.invoke_reprint();
+        for _ in 0..100 {
+            if !paper.mock.jobs().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
+        assert!(printed.contains("T01-0052") && printed.contains("ITEM 51"), "{printed}");
+    }
+
     fn a_regular_item_can_add_its_case() {
         let (win, ctx) = window();
         win.invoke_add_product();
@@ -939,6 +1074,7 @@ mod ui_tests {
 
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
         win.invoke_page_selected("itemgroups".into());
         pump();
         assert_eq!(win.get_ig_rows().row_count(), 1);
@@ -984,6 +1120,7 @@ mod ui_tests {
         let flag = logged_out.clone();
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), move || flag.store(true, Ordering::SeqCst)).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
 
         // the page shows what is stored (Python defaults for what is not)
         win.invoke_page_selected("stocksettings".into());
@@ -1037,6 +1174,7 @@ mod ui_tests {
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Supervisor, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
         (win, ctx)
     }
 
@@ -1307,6 +1445,7 @@ mod ui_tests {
         let flag = out.clone();
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), move || flag.store(true, std::sync::atomic::Ordering::SeqCst)).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
         (win, ctx, out)
     }
 
@@ -1601,6 +1740,7 @@ mod ui_tests {
         });
         let user = User { id: 1, full_name: "T".into(), username: "t".into(), role: Role::Manager, is_active: true };
         let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        win.invoke_area_selected("inventory".into()); // the window opens on Sales
         (win, ctx, fake)
     }
 
@@ -1970,7 +2110,7 @@ mod ui_tests {
         assert!(win.get_menu_status().contains("sent"), "{}", win.get_menu_status());
         let slip = String::from_utf8_lossy(&paper.mock.jobs()[before].1).into_owned();
         assert!(slip.contains("X-REPORT") || slip.contains("X REPORT"), "{slip}");
-        assert!(slip.contains("SALES TOTALS") && slip.contains("3.49") && !slip.contains("333.49"), "{slip}");
+        assert!(slip.contains("Gross sales (before GCT):") && slip.contains("TOTAL:") && slip.contains("3.49") && !slip.contains("333.49"), "{slip}");
 
         win.invoke_menu_choose(4);
         win.invoke_ask_ok();
@@ -2005,6 +2145,8 @@ mod ui_tests {
             ("case_with_a_new_single_then_edit_then_unlink", case_with_a_new_single_then_edit_then_unlink),
             ("edit_product_adds_and_removes_stock_by_units_cases_and_shared_group", edit_product_adds_and_removes_stock_by_units_cases_and_shared_group),
             ("the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing", the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing),
+            ("reports_open_close_count_and_print_a_cashiers_session", reports_open_close_count_and_print_a_cashiers_session),
+            ("transactions_searches_filters_pages_and_reprints", transactions_searches_filters_pages_and_reprints),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
