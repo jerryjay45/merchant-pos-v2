@@ -57,6 +57,8 @@ export global PermState {
     in-out property <bool> session-gate;
     in-out property <bool> cart-qty-edit;
     in-out property <bool> office-refunds;
+    in-out property <bool> print-default;
+    in-out property <bool> cashier-skip;
     in-out property <string> status;
     in-out property <bool> status-ok;
     callback edited();
@@ -341,6 +343,18 @@ export component PermissionsPage inherits SettingsShell {
                 label: "Allow cashiers to edit item quantity directly in the cart";
                 hint: "When enabled, cashiers can double-click the Qty cell in the cart to change the quantity.";
                 checked <=> PermState.cart-qty-edit;
+                toggled => { PermState.edited(); }
+            }
+            ToggleBlock {
+                label: "Print a receipt at checkout by default";
+                hint: "When enabled, the Print receipt box at checkout starts ticked for every sale. When disabled it starts unticked and no receipt prints unless the cashier ticks it.";
+                checked <=> PermState.print-default;
+                toggled => { PermState.edited(); }
+            }
+            ToggleBlock {
+                label: "Allow cashiers to tick or untick Print receipt at checkout";
+                hint: "When disabled, it stays at the default above. A cash sale still opens the drawer when no receipt is printed.";
+                checked <=> PermState.cashier-skip;
                 toggled => { PermState.edited(); }
             }
             ToggleBlock {

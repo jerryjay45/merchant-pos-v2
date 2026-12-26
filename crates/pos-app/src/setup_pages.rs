@@ -282,7 +282,10 @@ impl Env {
     // ── Permissions ──
     fn perms_now(&self, win: &SupervisorWindow) -> CashierPermissions {
         let s = win.global::<PermState>();
-        CashierPermissions { require_remove_auth: s.get_remove_auth(), session_gate: s.get_session_gate(), allow_cart_qty_edit: s.get_cart_qty_edit(), supervisor_office_refunds: s.get_office_refunds() }
+        CashierPermissions { require_remove_auth: s.get_remove_auth(), session_gate: s.get_session_gate(), allow_cart_qty_edit: s.get_cart_qty_edit(), supervisor_office_refunds: s.get_office_refunds(),
+            print_receipt_default: s.get_print_default(),
+            cashier_can_skip_receipt: s.get_cashier_skip(),
+        }
     }
 
     fn load_perms(&self, win: &SupervisorWindow) {
@@ -292,6 +295,8 @@ impl Env {
                 s.set_remove_auth(p.require_remove_auth);
                 s.set_session_gate(p.session_gate);
                 s.set_office_refunds(p.supervisor_office_refunds);
+                s.set_print_default(p.print_receipt_default);
+                s.set_cashier_skip(p.cashier_can_skip_receipt);
                 s.set_cart_qty_edit(p.allow_cart_qty_edit);
                 self.base.borrow_mut().perms = Some(p);
                 status!(win, PermState, true, "");

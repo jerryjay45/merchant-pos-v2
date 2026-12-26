@@ -211,6 +211,8 @@ pub struct CashierPermissions {
     pub allow_cart_qty_edit: bool,
     /// Supervisors may refund from the office / safe; managers always may.
     pub supervisor_office_refunds: bool,
+    pub print_receipt_default: bool,
+    pub cashier_can_skip_receipt: bool,
 }
 
 impl CashierPermissions {
@@ -220,6 +222,8 @@ impl CashierPermissions {
             session_gate: config.get_bool("session_gate", false)?,
             allow_cart_qty_edit: config.get_bool("allow_cart_qty_edit", false)?,
             supervisor_office_refunds: config.get_bool("supervisor_office_refunds", false)?,
+            print_receipt_default: config.get_bool("checkout_print_receipt_default", true)?,
+            cashier_can_skip_receipt: config.get_bool("cashier_can_skip_receipt", true)?,
         })
     }
 
@@ -230,6 +234,8 @@ impl CashierPermissions {
             ("session_gate".into(), flag(self.session_gate)),
             ("allow_cart_qty_edit".into(), flag(self.allow_cart_qty_edit)),
             ("supervisor_office_refunds".into(), flag(self.supervisor_office_refunds)),
+            ("checkout_print_receipt_default".into(), flag(self.print_receipt_default)),
+            ("cashier_can_skip_receipt".into(), flag(self.cashier_can_skip_receipt)),
         ]
     }
 }
@@ -324,8 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn permissions_are_four_flags_written_as_one_and_zero() {
-        let p = CashierPermissions { require_remove_auth: true, session_gate: false, allow_cart_qty_edit: true, supervisor_office_refunds: false };
-        assert_eq!(p.pairs(), [("require_remove_auth".to_string(), "1".to_string()), ("session_gate".into(), "0".into()), ("allow_cart_qty_edit".into(), "1".into()), ("supervisor_office_refunds".into(), "0".into())]);
+    fn permissions_are_flags_written_as_one_and_zero() {
+        let p = CashierPermissions { require_remove_auth: true, print_receipt_default: true, ..Default::default() };
+        let written: Vec<(String, String)> = p.pairs();
+        let value = |key: &str| written.iter().find(|p| p.0 == key).map(|p| p.1.as_str());
+        assert_eq!(written.len(), 6);
+        assert_eq!(value("require_remove_auth"), Some("1"));
+        assert_eq!(value("checkout_print_receipt_default"), Some("1"));
+        assert_eq!(value("cashier_can_skip_receipt"), Some("0"));
     }
 }
