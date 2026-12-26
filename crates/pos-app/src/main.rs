@@ -32,6 +32,7 @@ mod quick_keys;
 mod supervisor;
 mod till;
 mod reports;
+mod transactions;
 mod session_report;
 
 slint::include_modules!();
@@ -390,6 +391,7 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 #[cfg(test)]
 mod ui_tests {
     use crate::ReportsState;
+    use crate::TransactionsState;
     use slint::ComponentHandle as _;
     use std::sync::Arc;
 
@@ -857,6 +859,66 @@ mod ui_tests {
         }
         let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
         assert!(printed.contains("Z-REPORT") && printed.contains("CAKE"), "{printed}");
+    }
+
+    fn transactions_searches_filters_pages_and_reprints() {
+        use pos_core::{user_admin::UserAdminRepository, SalesRepository};
+        init_backend();
+        let paper = pos_print::FakePrinterSystem::default();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(paper.clone()),
+        });
+        let boss = ctx.users.add_user("Boss", "boss", "h", Role::Manager, true).unwrap();
+        let sam = ctx.users.add_user("Sam", "sam", "h", Role::Cashier, true).unwrap();
+        for i in 0..52 {
+            let mut sale = empty_sale();
+            sale.user_id = if i == 0 { sam } else { boss };
+            sale.total = 1000 + i;
+            sale.lines = vec![pos_core::SaleLine { product_id: 0, barcode: "MISC".into(), name: format!("ITEM {i}"), qty: 2.5, unit: Some("lb".into()), unit_price: 400, discount: 0, gct: 0, total: 1000 }];
+            ctx.sales.save_sale(&sale, "T01").unwrap();
+        }
+        let me = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx, || {}).unwrap();
+        win.invoke_area_selected("sales".into());
+        win.invoke_page_selected("transactions".into());
+        let s = win.global::<TransactionsState>();
+        assert_eq!(s.get_rows().row_count(), 50);
+        assert_eq!(s.get_rows().row_data(0).unwrap().number.to_string(), "T01-0052");
+        s.invoke_page(1);
+        assert_eq!(s.get_rows().row_count(), 2);
+        assert!(s.get_has_prev() && !s.get_has_next());
+
+        let find = |text: &str| {
+            s.set_search(text.into());
+            s.invoke_run_search();
+            s.get_rows().row_count()
+        };
+        assert_eq!(find("sam"), 1);
+        assert_eq!(find("0052"), 1);
+        assert_eq!(find("1999-01-01"), 0);
+        assert_eq!(find("%"), 0);
+        assert_eq!(find(""), 50);
+        s.invoke_set_status(2);
+        assert_eq!(s.get_rows().row_count(), 0);
+        s.invoke_set_status(0);
+
+        s.invoke_pick(0);
+        assert_eq!(s.get_title().to_string(), "Receipt T01-0052");
+        assert_eq!(s.get_lines().row_data(0).unwrap().qty.to_string(), "2.5 lb");
+        s.invoke_reprint();
+        for _ in 0..100 {
+            if !paper.mock.jobs().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
+        assert!(printed.contains("T01-0052") && printed.contains("ITEM 51"), "{printed}");
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -2084,6 +2146,7 @@ mod ui_tests {
             ("edit_product_adds_and_removes_stock_by_units_cases_and_shared_group", edit_product_adds_and_removes_stock_by_units_cases_and_shared_group),
             ("the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing", the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing),
             ("reports_open_close_count_and_print_a_cashiers_session", reports_open_close_count_and_print_a_cashiers_session),
+            ("transactions_searches_filters_pages_and_reprints", transactions_searches_filters_pages_and_reprints),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),

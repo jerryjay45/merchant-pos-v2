@@ -320,3 +320,114 @@ impl UsersDb {
         Ok(n > 0)
     }
 }
+
+// ── the Transactions page ──
+
+/// One line of the receipt list.
+pub struct ReceiptSummary {
+    pub id: i64,
+    pub number: String,
+    pub user_id: Option<i64>,
+    pub created_at: String,
+    pub total: f64,
+    pub status: String,
+}
+
+fn is_date(t: &str) -> bool {
+    t.len() == 10 && t.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+}
+
+impl SalesDb {
+    /// Newest first: (how many match, the page from `offset`). `search` is part of a receipt
+    /// number or a whole date; `cashiers` are the users whose name matched it. `status` "" = any.
+    pub fn receipt_page(&self, search: &str, cashiers: &[i64], status: &str, offset: i64, limit: i64) -> Result<(i64, Vec<ReceiptSummary>), StorageError> {
+        let search = search.trim();
+        let mut filter = String::from("(?1 = '' OR status = ?1)");
+        let term = if is_date(search) {
+            filter.push_str(" AND created_at >= ?2 AND created_at < date(?2, '+1 day')");
+            search.to_string()
+        } else {
+            let ids: Vec<String> = cashiers.iter().map(i64::to_string).collect(); // numbers only
+            let by_cashier = if ids.is_empty() { String::new() } else { format!(" OR user_id IN ({})", ids.join(",")) };
+            filter.push_str(&format!(" AND (?2 = '' OR receipt_number LIKE ?2 ESCAPE '\\'{by_cashier})"));
+            if search.is_empty() {
+                String::new()
+            } else {
+                format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+            }
+        };
+        let conn = self.conn.lock().map_err(storage)?;
+        let count = conn
+            .query_row(&format!("SELECT COUNT(*) FROM receipts WHERE {filter}"), params![status, term], |r| r.get(0))
+            .map_err(storage)?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id, receipt_number, user_id, created_at, total, status FROM receipts WHERE {filter}
+                 ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4"
+            ))
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map(params![status, term, limit, offset], |r| {
+                Ok(ReceiptSummary { id: r.get(0)?, number: r.get(1)?, user_id: r.get(2)?, created_at: r.get(3)?, total: r.get(4)?, status: r.get(5)? })
+            })
+            .map_err(storage)?
+            .collect::<Result<_, _>>()
+            .map_err(storage)?;
+        Ok((count, rows))
+    }
+
+    /// The receipt with its lines, and who rang it.
+    pub fn receipt(&self, id: i64) -> Result<Option<(Receipt, Option<i64>)>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let found = conn
+            .query_row(
+                "SELECT receipt_number, created_at, payment_method, gct_rate, subtotal, gct_amount, discount_amount, total,
+                        COALESCE(cash_tendered, 0), COALESCE(change_given, 0), COALESCE(card_amount, 0), status, user_id
+                 FROM receipts WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        Receipt {
+                            receipt_number: r.get(0)?,
+                            created_at: r.get(1)?,
+                            payment_method: r.get(2)?,
+                            gct_rate: r.get(3)?,
+                            subtotal: r.get(4)?,
+                            gct_amount: r.get(5)?,
+                            discount_amount: r.get(6)?,
+                            total: r.get(7)?,
+                            cash_tendered: r.get(8)?,
+                            change_given: r.get(9)?,
+                            card_amount: r.get(10)?,
+                            status: r.get(11)?,
+                            cashier_name: None,
+                            items: Vec::new(),
+                        },
+                        r.get::<_, Option<i64>>(12)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(storage)?;
+        let Some((mut receipt, user)) = found else { return Ok(None) };
+        let mut stmt = conn
+            .prepare("SELECT product_name, quantity, unit_price, gct_amount, line_total, discount_amount, unit FROM receipt_items WHERE receipt_id = ?1 ORDER BY id")
+            .map_err(storage)?;
+        receipt.items = stmt
+            .query_map([id], |r| {
+                Ok(SaleItem {
+                    product_name: r.get(0)?,
+                    quantity: r.get(1)?,
+                    unit_price: r.get(2)?,
+                    gct_amount: r.get(3)?,
+                    line_total: r.get(4)?,
+                    discount_amount: r.get(5)?,
+                    unit: r.get(6)?,
+                })
+            })
+            .map_err(storage)?
+            .collect::<Result<_, _>>()
+            .map_err(storage)?;
+        Ok(Some((receipt, user)))
+    }
+}

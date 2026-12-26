@@ -26,10 +26,10 @@ const fn page(key: &'static str, title: &'static str, min_role: Role) -> Page {
     Page { key, title, min_role }
 }
 
+// Void and Refund are actions on Transactions here, not a tab of their own as in Python.
 const SALES: &[Page] = &[
     page("reports", "Reports", Role::Supervisor),
     page("transactions", "Transactions", Role::Supervisor),
-    page("void", "Void / Refund", Role::Supervisor),
 ];
 const INVENTORY: &[Page] = &[
     page("products", "Products", Role::Supervisor),
@@ -79,7 +79,7 @@ pub fn areas_for(role: Role) -> Vec<Area> {
 }
 
 /// Pages that already exist in this Rust version. The window shows a "coming next" note for the rest.
-pub const BUILT_PAGES: &[&str] = &["reports", "products", "groups", "stock", "quickkeys", "itemgroups", "stocksettings", "printersetup", "receipt", "pickup", "users", "business", "tax", "checkout", "cashdrawer", "permissions"];
+pub const BUILT_PAGES: &[&str] = &["reports", "transactions", "products", "groups", "stock", "quickkeys", "itemgroups", "stocksettings", "printersetup", "receipt", "pickup", "users", "business", "tax", "checkout", "cashdrawer", "permissions"];
 
 pub fn is_built(key: &str) -> bool {
     BUILT_PAGES.contains(&key)
