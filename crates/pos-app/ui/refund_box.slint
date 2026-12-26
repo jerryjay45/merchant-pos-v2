@@ -1,0 +1,66 @@
+// The Void and Refund boxes over Sales > Transactions.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, Select, AmberButton, OutlineButton } from "widgets.slint";
+
+export struct RefundRow { name: string, left: string, qty: string }
+
+export global RefundState {
+    /// "", "void" or "refund"
+    in property <string> box;
+    in property <string> title;
+    in property <string> note;
+    in property <[RefundRow]> rows;
+    in property <string> total;
+    in property <[string]> payers;
+    in-out property <int> payer-index;
+    in-out property <string> reason;
+    in property <string> error;
+
+    callback open(string);
+    callback qty-edited(int, string);
+    callback confirm();
+    callback close();
+}
+
+export component RefundBox inherits Rectangle {
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(620px, parent.width - 24px);
+        height: RefundState.box == "refund" ? min(600px, parent.height - 24px) : column.preferred-height;
+        background: white;
+        border-radius: 12px;
+        column := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text { text: RefundState.title; font-size: 16px; font-weight: 800; color: Theme.text; }
+            Text { text: RefundState.note; font-size: 12px; color: Theme.label; wrap: word-wrap; }
+            if RefundState.box == "refund" : ListView {
+                vertical-stretch: 1;
+                for r[i] in RefundState.rows : HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    Text { text: r.name; font-size: 12px; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: r.left; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
+                    Field { width: 90px; horizontal-stretch: 0; text: r.qty; edited(t) => { RefundState.qty-edited(i, t); } }
+                }
+            }
+            if RefundState.box == "refund" : VerticalLayout {
+                spacing: 6px;
+                Text { text: RefundState.total; font-size: 15px; font-weight: 800; color: Theme.text; horizontal-alignment: right; }
+                Text { text: "Money comes from"; font-size: 12px; color: Theme.label; }
+                Select { options: RefundState.payers; index <=> RefundState.payer-index; }
+            }
+            Text { text: "Reason"; font-size: 12px; color: Theme.label; }
+            Field { text <=> RefundState.reason; placeholder: "Required"; }
+            if RefundState.error != "" : Text { text: RefundState.error; font-size: 12px; color: #B03030; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 10px;
+                OutlineButton { text: "Cancel"; clicked => { RefundState.close(); } }
+                AmberButton { text: RefundState.box == "void" ? "Void this sale" : "Refund"; clicked => { RefundState.confirm(); } }
+            }
+        }
+    }
+}

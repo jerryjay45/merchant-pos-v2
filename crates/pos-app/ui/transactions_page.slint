@@ -2,6 +2,7 @@
 // one's lines on the right.
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { RefundBox, RefundState } from "refund_box.slint";
 import { AmberButton, Field, OutlineButton } from "widgets.slint";
 
 export struct TxRow { number: string, cashier: string, date: string, time: string, total: string, status: string }
@@ -20,6 +21,9 @@ export global TransactionsState {
     in property <[TxLine]> lines;
     in property <string> totals;
     in property <string> message;
+    in property <bool> can-void;
+    in property <bool> can-refund;
+    in property <string> void-note;
     callback run-search();
     callback set-status(int);
     callback page(int);
@@ -157,9 +161,16 @@ export component TransactionsPage inherits Rectangle {
                         }
                     }
                     Text { text: TransactionsState.totals; color: Theme.text; font-size: 12px; font-weight: 700; horizontal-alignment: right; wrap: word-wrap; }
-                    if TransactionsState.title != "" : AmberButton { height: 34px; text: "Reprint"; clicked => { TransactionsState.reprint(); } }
+                    if TransactionsState.void-note != "" : Text { text: TransactionsState.void-note; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                    if TransactionsState.title != "" : HorizontalLayout {
+                        spacing: 8px;
+                        AmberButton { height: 34px; text: "Reprint"; clicked => { TransactionsState.reprint(); } }
+                        if TransactionsState.can-void : OutlineButton { height: 34px; text: "Void sale…"; clicked => { RefundState.open("void"); } }
+                        if TransactionsState.can-refund : OutlineButton { height: 34px; text: "Refund…"; clicked => { RefundState.open("refund"); } }
+                    }
                 }
             }
         }
     }
+    if RefundState.box != "" : RefundBox { width: parent.width; height: parent.height; }
 }

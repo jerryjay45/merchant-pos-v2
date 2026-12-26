@@ -15,7 +15,7 @@ use pos_print::{
 };
 use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 
-use crate::{printing::Printing, supervisor::Ctx, SupervisorWindow, TransactionsState, TxLine, TxRow};
+use crate::{printing::Printing, refunds::Refunds, RefundState, supervisor::Ctx, SupervisorWindow, TransactionsState, TxLine, TxRow};
 
 const PER_PAGE: i64 = 50;
 const STATUSES: [&str; 4] = ["", "completed", "voided", "refunded"];
@@ -37,6 +37,7 @@ struct Env {
     ctx: Arc<Ctx>,
     state: Rc<RefCell<State>>,
     printing: Rc<Printing>,
+    refunds: Refunds,
 }
 
 #[derive(Clone)]
@@ -108,6 +109,9 @@ impl Env {
             s.set_meta("".into());
             s.set_totals("".into());
             s.set_lines(ModelRc::default());
+            s.set_can_void(false);
+            s.set_can_refund(false);
+            s.set_void_note("".into());
             return;
         };
         let lines: Vec<TxLine> = r
@@ -124,6 +128,10 @@ impl Env {
             })
             .collect();
         s.set_lines(ModelRc::new(VecModel::from(lines)));
+        let (can_void, can_refund, why) = self.refunds.allowed(shown.unwrap_or(0), &r.status);
+        s.set_can_void(can_void);
+        s.set_can_refund(can_refund);
+        s.set_void_note(why.into());
         s.set_title(format!("Receipt {}", r.receipt_number).into());
         s.set_meta(
             format!(
@@ -176,13 +184,48 @@ impl Transactions {
     /// Opening the page shows what is stored now.
     pub fn load(&self, win: &SupervisorWindow) {
         win.global::<TransactionsState>().set_message("".into());
+        win.global::<RefundState>().set_box("".into());
         self.0.list(win);
         self.0.detail(win);
     }
 }
 
-pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>) -> Transactions {
-    let env = Env { weak: win.as_weak(), ctx, state: Default::default(), printing };
+pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>, me: i64) -> Transactions {
+    let refunds = Refunds::new(ctx.clone(), printing.clone(), me);
+    let env = Env { weak: win.as_weak(), ctx, state: Default::default(), printing, refunds };
+    {
+        let r = win.global::<RefundState>();
+        let e = env.clone();
+        r.on_open(move |kind| {
+            let Some(w) = e.weak.upgrade() else { return };
+            let Some(id) = e.state.borrow().shown else { return };
+            let number = e.read(id).map(|r| r.receipt_number).unwrap_or_default();
+            if let Err(message) = e.refunds.open(&w, id, &number, &kind) {
+                w.global::<TransactionsState>().set_message(message.into());
+            }
+        });
+        let e = env.clone();
+        r.on_qty_edited(move |i, text| {
+            if let Some(w) = e.weak.upgrade() {
+                e.refunds.qty_edited(&w, i.max(0) as usize, &text);
+            }
+        });
+        let e = env.clone();
+        r.on_confirm(move || {
+            let Some(w) = e.weak.upgrade() else { return };
+            if let Some(message) = e.refunds.confirm(&w) {
+                w.global::<TransactionsState>().set_message(message.into());
+                e.list(&w);
+                e.detail(&w);
+            }
+        });
+        let e = env.clone();
+        r.on_close(move || {
+            if let Some(w) = e.weak.upgrade() {
+                w.global::<RefundState>().set_box("".into());
+            }
+        });
+    }
     let s = win.global::<TransactionsState>();
     macro_rules! on {
         ($setter:ident, |$e:ident, $w:ident $(, $a:ident)*| $body:expr) => {{

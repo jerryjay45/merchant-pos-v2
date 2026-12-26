@@ -431,3 +431,24 @@ impl SalesDb {
         Ok(Some((receipt, user)))
     }
 }
+
+impl UsersDb {
+    /// None when there is no such session any more.
+    pub fn session_is_open(&self, session_id: i64) -> Result<Option<bool>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        conn.query_row("SELECT status = 'open' FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).optional().map_err(storage)
+    }
+
+    /// Open shifts that can pay a refund: (session id, cashier, their user id, their sequence).
+    pub fn open_shifts(&self) -> Result<Vec<(i64, String, i64, i64)>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT s.id, COALESCE(u.full_name, ''), s.user_id, COALESCE(s.cashier_seq, s.id) FROM sessions s
+                 LEFT JOIN users u ON u.id = s.user_id WHERE s.status = 'open' ORDER BY s.id",
+            )
+            .map_err(storage)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+        Ok(rows)
+    }
+}

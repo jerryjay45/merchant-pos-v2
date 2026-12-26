@@ -209,6 +209,8 @@ pub struct CashierPermissions {
     pub require_remove_auth: bool,
     pub session_gate: bool,
     pub allow_cart_qty_edit: bool,
+    /// Supervisors may refund from the office / safe; managers always may.
+    pub supervisor_office_refunds: bool,
 }
 
 impl CashierPermissions {
@@ -217,6 +219,7 @@ impl CashierPermissions {
             require_remove_auth: config.get_bool("require_remove_auth", false)?,
             session_gate: config.get_bool("session_gate", false)?,
             allow_cart_qty_edit: config.get_bool("allow_cart_qty_edit", false)?,
+            supervisor_office_refunds: config.get_bool("supervisor_office_refunds", false)?,
         })
     }
 
@@ -226,6 +229,7 @@ impl CashierPermissions {
             ("require_remove_auth".into(), flag(self.require_remove_auth)),
             ("session_gate".into(), flag(self.session_gate)),
             ("allow_cart_qty_edit".into(), flag(self.allow_cart_qty_edit)),
+            ("supervisor_office_refunds".into(), flag(self.supervisor_office_refunds)),
         ]
     }
 }
@@ -320,8 +324,8 @@ mod tests {
     }
 
     #[test]
-    fn permissions_are_three_flags_written_as_one_and_zero() {
-        let p = CashierPermissions { require_remove_auth: true, session_gate: false, allow_cart_qty_edit: true };
-        assert_eq!(p.pairs(), [("require_remove_auth".to_string(), "1".to_string()), ("session_gate".into(), "0".into()), ("allow_cart_qty_edit".into(), "1".into())]);
+    fn permissions_are_four_flags_written_as_one_and_zero() {
+        let p = CashierPermissions { require_remove_auth: true, session_gate: false, allow_cart_qty_edit: true, supervisor_office_refunds: false };
+        assert_eq!(p.pairs(), [("require_remove_auth".to_string(), "1".to_string()), ("session_gate".into(), "0".into()), ("allow_cart_qty_edit".into(), "1".into()), ("supervisor_office_refunds".into(), "0".into())]);
     }
 }

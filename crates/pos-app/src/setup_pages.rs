@@ -282,7 +282,7 @@ impl Env {
     // ── Permissions ──
     fn perms_now(&self, win: &SupervisorWindow) -> CashierPermissions {
         let s = win.global::<PermState>();
-        CashierPermissions { require_remove_auth: s.get_remove_auth(), session_gate: s.get_session_gate(), allow_cart_qty_edit: s.get_cart_qty_edit() }
+        CashierPermissions { require_remove_auth: s.get_remove_auth(), session_gate: s.get_session_gate(), allow_cart_qty_edit: s.get_cart_qty_edit(), supervisor_office_refunds: s.get_office_refunds() }
     }
 
     fn load_perms(&self, win: &SupervisorWindow) {
@@ -291,6 +291,7 @@ impl Env {
                 let s = win.global::<PermState>();
                 s.set_remove_auth(p.require_remove_auth);
                 s.set_session_gate(p.session_gate);
+                s.set_office_refunds(p.supervisor_office_refunds);
                 s.set_cart_qty_edit(p.allow_cart_qty_edit);
                 self.base.borrow_mut().perms = Some(p);
                 status!(win, PermState, true, "");
@@ -318,7 +319,7 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, slot: ConfirmSlot, me: i64, p
     let receipt = crate::receipt_page::wire(win, ctx.clone(), printing.clone());
     let pickup = crate::pickup_page::wire(win, ctx.clone(), printing.clone());
     let reports = crate::reports::wire(win, ctx.clone(), printing.clone(), me);
-    let transactions = crate::transactions::wire(win, ctx.clone(), printing);
+    let transactions = crate::transactions::wire(win, ctx.clone(), printing, me);
     let env = Env { weak: win.as_weak(), ctx, slot, base: Rc::new(RefCell::new(Baselines::default())) };
 
     macro_rules! hook {
