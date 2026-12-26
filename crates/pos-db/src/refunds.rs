@@ -24,6 +24,8 @@ pub struct RefundableLine {
     pub sold: f64,
     pub left: f64,
     pub line_total: f64,
+    /// Money already given back on this line.
+    pub refunded: f64,
 }
 
 impl RefundableLine {
@@ -32,7 +34,14 @@ impl RefundableLine {
         if self.sold <= 0.0 {
             return 0.0;
         }
-        format!("{:.2}", self.line_total / self.sold * qty).parse().unwrap_or(0.0)
+        let cents = |v: f64| format!("{v:.2}").parse().unwrap_or(0.0);
+        let unpaid: f64 = cents((self.line_total - self.refunded).max(0.0));
+        // the last of a line pays whatever is left, so rounded parts add up to what was paid
+        if clean_qty(qty) >= self.left {
+            unpaid
+        } else {
+            f64::min(cents(self.line_total / self.sold * qty), unpaid)
+        }
     }
 }
 
@@ -50,7 +59,8 @@ fn lines(conn: &Connection, receipt_id: i64) -> Result<Vec<RefundableLine>, Stor
     let mut stmt = conn
         .prepare(
             "SELECT ri.id, COALESCE(ri.product_id, 0), ri.product_name, ri.unit, ri.quantity, ri.line_total,
-                    COALESCE((SELECT SUM(quantity) FROM refund_items rfi WHERE rfi.receipt_item_id = ri.id), 0)
+                    COALESCE((SELECT SUM(quantity) FROM refund_items rfi WHERE rfi.receipt_item_id = ri.id), 0),
+                    COALESCE((SELECT SUM(line_amount) FROM refund_items rfi WHERE rfi.receipt_item_id = ri.id), 0)
              FROM receipt_items ri WHERE ri.receipt_id = ?1 ORDER BY ri.id",
         )
         .map_err(storage)?;
@@ -66,6 +76,7 @@ fn lines(conn: &Connection, receipt_id: i64) -> Result<Vec<RefundableLine>, Stor
                 sold: clean_qty(sold),
                 left: clean_qty((sold - back).max(0.0)),
                 line_total: r.get(5)?,
+                refunded: r.get(7)?,
             })
         })
         .map_err(storage)?
@@ -230,6 +241,15 @@ mod tests {
         let done = db.refund_receipt(id, 2, "rest", &[(cola.item_id, 2.0), (misc.item_id, 1.0)], OFFICE_PAID).unwrap();
         assert_eq!((done.amount, done.kind, done.stock.len()), (71.67, "full", 1));
         assert_eq!(status(&db, id), "refunded");
+    }
+
+    #[test]
+    fn refunding_one_at_a_time_returns_exactly_what_was_paid() {
+        let db = SalesDb::open_in_memory().unwrap();
+        let id = sale(&db);
+        let cola = db.refundable(id).unwrap()[0].item_id;
+        let amounts: Vec<f64> = (0..3).map(|_| db.refund_receipt(id, 2, "x", &[(cola, 1.0)], 7).unwrap().amount).collect();
+        assert_eq!(amounts, [33.33, 33.33, 33.34]);
     }
 
     #[test]
