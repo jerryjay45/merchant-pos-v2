@@ -6,7 +6,7 @@ import { RefundBox, RefundState } from "refund_box.slint";
 import { AmberButton, Field, OutlineButton } from "widgets.slint";
 
 export struct TxRow { number: string, cashier: string, date: string, time: string, total: string, status: string }
-export struct TxLine { name: string, qty: string, price: string, total: string }
+export struct TxLine { name: string, qty: string, price: string, total: string, returned: string }
 
 export global TransactionsState {
     in-out property <string> search;
@@ -21,6 +21,8 @@ export global TransactionsState {
     in property <[TxLine]> lines;
     in property <string> totals;
     in property <string> message;
+    in property <[string]> history;
+    in property <string> refunded;
     in property <bool> can-void;
     in property <bool> can-refund;
     in property <string> void-note;
@@ -90,7 +92,7 @@ export component TransactionsPage inherits Rectangle {
                         Head { width: 80px; text: "Date"; }
                         Head { width: 60px; text: "Time"; }
                         Head { width: 90px; text: "Total"; horizontal-alignment: right; }
-                        Head { width: 76px; text: "Status"; horizontal-alignment: right; }
+                        Head { width: 90px; text: "Status"; horizontal-alignment: right; }
                     }
                 }
                 ListView {
@@ -107,7 +109,7 @@ export component TransactionsPage inherits Rectangle {
                             Cell { width: 80px; text: r.date; }
                             Cell { width: 60px; text: r.time; }
                             Cell { width: 90px; text: r.total; horizontal-alignment: right; }
-                            Cell { width: 76px; text: r.status; horizontal-alignment: right; color: r.status == "Completed" ? Theme.green : Theme.red; }
+                            Cell { width: 90px; text: r.status; horizontal-alignment: right; color: r.status == "Completed" ? Theme.green : r.status == "Part refunded" ? Theme.accent-dark : Theme.red; }
                         }
                         touch := TouchArea { clicked => { TransactionsState.pick(i); } }
                     }
@@ -154,6 +156,7 @@ export component TransactionsPage inherits Rectangle {
                                 padding-right: 8px;
                                 spacing: 8px;
                                 Cell { horizontal-stretch: 1; min-width: 0px; text: l.name; }
+                                if l.returned != "" : Text { text: l.returned; color: Theme.red; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                                 Cell { width: 70px; text: l.qty; horizontal-alignment: right; }
                                 Cell { width: 80px; text: l.price; horizontal-alignment: right; }
                                 Cell { width: 90px; text: l.total; horizontal-alignment: right; }
@@ -161,6 +164,8 @@ export component TransactionsPage inherits Rectangle {
                         }
                     }
                     Text { text: TransactionsState.totals; color: Theme.text; font-size: 12px; font-weight: 700; horizontal-alignment: right; wrap: word-wrap; }
+                    if TransactionsState.refunded != "" : Text { text: TransactionsState.refunded; color: Theme.red; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                    for h in TransactionsState.history : Text { text: h; color: Theme.label; font-size: 11px; wrap: word-wrap; }
                     if TransactionsState.void-note != "" : Text { text: TransactionsState.void-note; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
                     if TransactionsState.title != "" : HorizontalLayout {
                         spacing: 8px;

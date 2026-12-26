@@ -2205,6 +2205,12 @@ mod ui_tests {
         assert_eq!(stock(), start + 5.0);
         assert_eq!(ctx.sales.takings(session).unwrap().cash_refunds, 2_500);
         assert!(!s.get_can_void() && s.get_can_refund() && s.get_void_note().contains("refunded"));
+        // and it shows without opening the refund box
+        assert_eq!(s.get_rows().row_data(1).unwrap().status.to_string(), "Part refunded");
+        assert_eq!(s.get_lines().row_data(0).unwrap().returned.to_string(), "1 refunded");
+        assert_eq!(s.get_refunded().to_string(), "Refunded: $25.00  |  Kept: $75.00");
+        let history = s.get_history().row_data(0).unwrap();
+        assert!(history.starts_with("Refunded $25.00") && history.ends_with("damaged"), "{history}");
 
         // with the shift closed only the office can pay, and a supervisor needs the permission
         ctx.users.close_shift(session, 10_000, sam).unwrap();

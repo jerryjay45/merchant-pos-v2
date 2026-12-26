@@ -243,3 +243,28 @@ mod tests {
         assert!(db.refund_receipt(id, 2, "x", &[(1, 1.0)], 7).is_err());
     }
 }
+
+/// One void or refund already made on a receipt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastRefund {
+    /// "void", "partial", "full" or "exchange".
+    pub kind: String,
+    pub amount: f64,
+    pub reason: String,
+    pub by: i64,
+    pub at: String,
+}
+
+impl SalesDb {
+    /// Oldest first.
+    pub fn refund_history(&self, receipt_id: i64) -> Result<Vec<PastRefund>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let mut stmt = conn.prepare("SELECT refund_type, amount, reason, user_id, created_at FROM refunds WHERE receipt_id = ?1 ORDER BY id").map_err(storage)?;
+        let rows = stmt
+            .query_map([receipt_id], |r| Ok(PastRefund { kind: r.get(0)?, amount: r.get(1)?, reason: r.get(2)?, by: r.get(3)?, at: r.get(4)? }))
+            .map_err(storage)?
+            .collect::<Result<_, _>>()
+            .map_err(storage)?;
+        Ok(rows)
+    }
+}

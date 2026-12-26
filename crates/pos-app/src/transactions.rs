@@ -83,7 +83,12 @@ impl Env {
                 date: r.created_at.get(0..10).unwrap_or("").into(),
                 time: r.created_at.get(11..19).unwrap_or("").into(),
                 total: self.money(r.total).into(),
-                status: capitalised(&r.status).into(),
+                // a part-refunded sale is still "completed" in the database: say so
+                status: if r.status == "completed" && self.ctx.sales.was_refunded(r.id).unwrap_or(false) {
+                    "Part refunded".into()
+                } else {
+                    capitalised(&r.status).into()
+                },
             })
             .collect();
         s.set_rows(ModelRc::new(VecModel::from(list)));
@@ -109,26 +114,47 @@ impl Env {
             s.set_meta("".into());
             s.set_totals("".into());
             s.set_lines(ModelRc::default());
+            s.set_history(ModelRc::default());
+            s.set_refunded("".into());
             s.set_can_void(false);
             s.set_can_refund(false);
             s.set_void_note("".into());
             return;
         };
+        let id = shown.unwrap_or(0);
+        // same order as the receipt's lines
+        let left = self.ctx.sales.refundable(id).unwrap_or_default();
         let lines: Vec<TxLine> = r
             .items
             .iter()
-            .map(|i| {
+            .enumerate()
+            .map(|(n, i)| {
+                let back = left.get(n).map_or(0.0, |l| pos_core::clean_qty(l.sold - l.left));
+                let voided = r.status == "voided";
                 let unit = i.unit.clone().unwrap_or_default();
                 TxLine {
                     name: i.product_name.as_str().into(),
                     qty: format!("{}{}{unit}", fmt_qty(i.quantity), if unit.is_empty() { "" } else { " " }).into(),
                     price: self.money(i.unit_price).into(),
                     total: self.money(i.line_total).into(),
+                    returned: if back <= 0.0 || voided { "".into() } else { format!("{} refunded", fmt_qty(back)).into() },
                 }
             })
             .collect();
         s.set_lines(ModelRc::new(VecModel::from(lines)));
-        let (can_void, can_refund, why) = self.refunds.allowed(shown.unwrap_or(0), &r.status);
+        let past = self.ctx.sales.refund_history(id).unwrap_or_default();
+        let history: Vec<slint::SharedString> = past
+            .iter()
+            .map(|p| {
+                let what = if p.kind == "void" { "Voided" } else if p.kind == "exchange" { "Exchanged" } else { "Refunded" };
+                let by = self.ctx.users.full_name(Some(p.by));
+                format!("{what} {}  \u{b7}  {}  \u{b7}  {by}  \u{b7}  {}", self.money(p.amount), p.at.get(0..16).unwrap_or(&p.at), p.reason).into()
+            })
+            .collect();
+        s.set_history(ModelRc::new(VecModel::from(history)));
+        let given_back: f64 = past.iter().filter(|p| p.kind == "partial" || p.kind == "full").map(|p| p.amount).sum();
+        s.set_refunded(if given_back > 0.0 { format!("Refunded: {}  |  Kept: {}", self.money(given_back), self.money(r.total - given_back)).into() } else { "".into() });
+        let (can_void, can_refund, why) = self.refunds.allowed(id, &r.status);
         s.set_can_void(can_void);
         s.set_can_refund(can_refund);
         s.set_void_note(why.into());
