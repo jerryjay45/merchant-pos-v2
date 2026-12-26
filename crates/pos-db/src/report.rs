@@ -333,47 +333,62 @@ pub struct ReceiptSummary {
     pub status: String,
 }
 
-fn is_date(t: &str) -> bool {
-    t.len() == 10 && t.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
-}
-
 impl SalesDb {
     /// Newest first: (how many match, the page from `offset`). `search` is part of a receipt
-    /// number or a whole date; `cashiers` are the users whose name matched it. `status` "" = any.
-    pub fn receipt_page(&self, search: &str, cashiers: &[i64], status: &str, offset: i64, limit: i64) -> Result<(i64, Vec<ReceiptSummary>), StorageError> {
+    /// number; `cashiers` are the users whose name matched it. `status` "" = any. `from` and `to`
+    /// are whole days (`YYYY-MM-DD`), both included, or "" for every date.
+    pub fn receipt_page(&self, search: &str, cashiers: &[i64], status: &str, (from, to): (&str, &str), offset: i64, limit: i64) -> Result<(i64, Vec<ReceiptSummary>), StorageError> {
         let search = search.trim();
-        let mut filter = String::from("(?1 = '' OR status = ?1)");
-        let term = if is_date(search) {
-            filter.push_str(" AND created_at >= ?2 AND created_at < date(?2, '+1 day')");
-            search.to_string()
+        // a part-refunded sale is still "completed" in the table: here it counts as refunded
+        const GIVEN_BACK: &str = "EXISTS (SELECT 1 FROM refunds rf WHERE rf.receipt_id = receipts.id AND rf.refund_type IN ('partial', 'full'))";
+        let by_status = match status {
+            "refunded" => format!("(?1 = 'refunded' AND (status = 'refunded' OR (status = 'completed' AND {GIVEN_BACK})))"),
+            "completed" => format!("(status = ?1 AND NOT {GIVEN_BACK})"),
+            _ => "(?1 = '' OR status = ?1)".to_string(),
+        };
+        let ids: Vec<String> = cashiers.iter().map(i64::to_string).collect(); // numbers only
+        let by_cashier = if ids.is_empty() { String::new() } else { format!(" OR user_id IN ({})", ids.join(",")) };
+        // plain comparisons on created_at, so the date index is used
+        let filter = format!(
+            "{by_status} AND (?2 = '' OR receipt_number LIKE ?2 ESCAPE '\\'{by_cashier})
+             AND (?3 = '' OR created_at >= ?3) AND (?4 = '' OR created_at < date(?4, '+1 day'))"
+        );
+        let term = if search.is_empty() {
+            String::new()
         } else {
-            let ids: Vec<String> = cashiers.iter().map(i64::to_string).collect(); // numbers only
-            let by_cashier = if ids.is_empty() { String::new() } else { format!(" OR user_id IN ({})", ids.join(",")) };
-            filter.push_str(&format!(" AND (?2 = '' OR receipt_number LIKE ?2 ESCAPE '\\'{by_cashier})"));
-            if search.is_empty() {
-                String::new()
-            } else {
-                format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
-            }
+            format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
         };
         let conn = self.conn.lock().map_err(storage)?;
         let count = conn
-            .query_row(&format!("SELECT COUNT(*) FROM receipts WHERE {filter}"), params![status, term], |r| r.get(0))
+            .query_row(&format!("SELECT COUNT(*) FROM receipts WHERE {filter}"), params![status, term, from, to], |r| r.get(0))
             .map_err(storage)?;
         let mut stmt = conn
             .prepare(&format!(
                 "SELECT id, receipt_number, user_id, created_at, total, status FROM receipts WHERE {filter}
-                 ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4"
+                 ORDER BY created_at DESC, id DESC LIMIT ?5 OFFSET ?6"
             ))
             .map_err(storage)?;
         let rows = stmt
-            .query_map(params![status, term, limit, offset], |r| {
+            .query_map(params![status, term, from, to, limit, offset], |r| {
                 Ok(ReceiptSummary { id: r.get(0)?, number: r.get(1)?, user_id: r.get(2)?, created_at: r.get(3)?, total: r.get(4)?, status: r.get(5)? })
             })
             .map_err(storage)?
             .collect::<Result<_, _>>()
             .map_err(storage)?;
         Ok((count, rows))
+    }
+
+    /// The days of `month` (`YYYY-MM`) that have a receipt, for the calendar's dots.
+    pub fn days_with_sales(&self, month: &str) -> Result<Vec<u32>, StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT CAST(substr(created_at, 9, 2) AS INTEGER) FROM receipts
+                 WHERE created_at >= ?1 AND created_at < date(?1, '+1 month') ORDER BY 1",
+            )
+            .map_err(storage)?;
+        let days = stmt.query_map([format!("{month}-01")], |r| r.get(0)).map_err(storage)?;
+        days.collect::<Result<_, _>>().map_err(storage)
     }
 
     /// The receipt with its lines, and who rang it.
@@ -450,5 +465,63 @@ impl UsersDb {
             .map_err(storage)?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    /// Four sales: untouched, part refunded, fully refunded and voided, on three days.
+    fn shop() -> SalesDb {
+        let db = SalesDb::open_in_memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO receipts (id, receipt_number, user_id, session_id, status, created_at) VALUES
+                   (1, 'T01-0001', 1, 1, 'completed', '2026-11-30 23:59:59'),
+                   (2, 'T01-0002', 2, 1, 'completed', '2026-12-01 00:00:00'),
+                   (3, 'T01-0003', 1, 1, 'refunded',  '2026-12-01 12:00:00'),
+                   (4, 'T01-0004', 2, 1, 'voided',    '2026-12-22 09:00:00');
+                 INSERT INTO refunds (receipt_id, user_id, refund_type) VALUES (2, 1, 'partial'), (3, 1, 'full'), (4, 1, 'void');",
+            )
+            .unwrap();
+        db
+    }
+
+    fn ids(db: &SalesDb, search: &str, cashiers: &[i64], status: &str, range: (&str, &str)) -> Vec<i64> {
+        let (count, rows) = db.receipt_page(search, cashiers, status, range, 0, 50).unwrap();
+        assert_eq!(count, rows.len() as i64);
+        rows.iter().map(|r| r.id).collect()
+    }
+
+    const ALL: (&str, &str) = ("", "");
+
+    #[test]
+    fn refunded_takes_in_part_refunded_sales_and_completed_leaves_them_out() {
+        let db = shop();
+        assert_eq!(ids(&db, "", &[], "refunded", ALL), [3, 2]);
+        assert_eq!(ids(&db, "", &[], "completed", ALL), [1]);
+        assert_eq!(ids(&db, "", &[], "voided", ALL), [4]);
+        assert_eq!(ids(&db, "", &[], "", ALL), [4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn a_date_range_takes_in_both_end_days_and_works_with_the_other_filters() {
+        let db = shop();
+        assert_eq!(ids(&db, "", &[], "", ("2026-12-01", "2026-12-01")), [3, 2]);
+        assert_eq!(ids(&db, "", &[], "", ("2026-11-30", "2026-12-01")), [3, 2, 1]);
+        assert_eq!(ids(&db, "0002", &[], "refunded", ("2026-12-01", "2026-12-22")), [2]);
+        assert_eq!(ids(&db, "sam", &[2], "", ("2026-12-01", "2026-12-31")), [4, 2]);
+        assert_eq!(ids(&db, "0001", &[], "", ("2026-12-01", "2026-12-31")), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn the_calendar_learns_which_days_had_sales() {
+        let db = shop();
+        assert_eq!(db.days_with_sales("2026-12").unwrap(), [1, 22]);
+        assert_eq!(db.days_with_sales("2026-11").unwrap(), [30]);
+        assert_eq!(db.days_with_sales("2026-10").unwrap(), Vec::<u32>::new());
     }
 }
