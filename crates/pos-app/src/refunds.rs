@@ -10,7 +10,7 @@ use pos_core::{
     quantity::parse_decimal_qty,
     receipt_format::{format_refund_lines, format_void_lines, Biz, Receipt},
     user_admin::UserAdminRepository,
-    ConfigRepository, Role,
+    ConfigRepository, DrawerRepository, Role, ShiftCash, TakingsRepository,
 };
 use pos_db::refunds::{RefundableLine, Reversal, OFFICE_PAID};
 use pos_print::manager::{finish, receipt_job};
@@ -131,8 +131,8 @@ impl Refunds {
         *self.pending.borrow_mut() = pending;
         s.set_reason("".into());
         s.set_error("".into());
-        self.total(win);
         s.set_box(kind.into());
+        self.total(win);
         Ok(())
     }
 
@@ -158,6 +158,44 @@ impl Refunds {
         let p = self.pending.borrow();
         let sum: f64 = wanted.iter().filter_map(|(id, q)| p.lines.iter().find(|l| l.item_id == *id).map(|l| l.amount(*q))).sum();
         win.global::<RefundState>().set_total(format!("Refund total: {}", self.money(sum)).into());
+        let (receipt, payers) = (p.receipt, p.payers.clone());
+        drop(p);
+        self.warn(win, receipt, sum, &payers);
+    }
+
+    /// Says when the chosen drawer shouldn't have the cash this refund takes from it. It warns
+    /// and doesn't stop: the figure is what the records expect, not a count.
+    pub fn warn(&self, win: &SupervisorWindow, receipt: i64, sum: f64, payers: &[i64]) {
+        let s = win.global::<RefundState>();
+        s.set_warning("".into());
+        let Some(&payer) = usize::try_from(s.get_payer_index()).ok().and_then(|i| payers.get(i)) else { return };
+        if payer == OFFICE_PAID || s.get_box() == "void" {
+            return;
+        }
+        // the cash share of the refund, as the drawer figures count it
+        let Ok(Some((r, _))) = self.ctx.sales.receipt(receipt) else { return };
+        let share = match r.payment_method.as_str() {
+            "cash" => 1.0,
+            "split" if r.total > 0.0 => ((r.total - r.card_amount) / r.total).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+        let cash = pos_core::to_cents(sum * share);
+        let (Ok(t), Ok((paid_outs, safe_drops)), Ok(shift)) =
+            (self.ctx.sales.takings(payer), self.ctx.users.cash_removed(payer), self.ctx.users.shift_state(payer))
+        else {
+            return;
+        };
+        let expected = ShiftCash { float: shift.float.unwrap_or(0), cash_sales: t.cash_sales, cash_refunds: t.cash_refunds, paid_outs, safe_drops }.expected();
+        if cash > 0 && cash > expected {
+            let have = format_money(expected.max(0), &self.symbol());
+            s.set_warning(
+                format!("That drawer should only hold {have}, less than the {} in cash to pay out. If the money is coming from the safe or office, choose that instead.", format_money(cash, &self.symbol())).into(),
+            );
+        }
+    }
+
+    pub fn payer_changed(&self, win: &SupervisorWindow) {
+        self.total(win);
     }
 
     pub fn qty_edited(&self, win: &SupervisorWindow, index: usize, text: &str) {
@@ -256,7 +294,7 @@ impl Refunds {
         let lines = if void {
             format_void_lines(&r, &biz, &by, reason, &symbol, width, &settings.layout, &printed)
         } else {
-            format_refund_lines(&r, &biz, done.amount, done.kind, &by, reason, &symbol, width, &settings.layout, &printed)
+            format_refund_lines(&r, &biz, done.amount, done.kind, &by, reason, &symbol, width, &settings.layout, &printed, &done.items)
         };
         let prepared = finish(&lines, &settings);
         // never the drawer, as in Python

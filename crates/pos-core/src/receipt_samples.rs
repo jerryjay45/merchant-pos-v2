@@ -233,7 +233,7 @@ pub fn preview_lines(kind: SampleKind, biz: &Biz, currency: &str, lay: &Layout, 
             })
         }
         SampleKind::Void => format_void_lines(&r, biz, "SAMPLE SUPERVISOR", "Customer changed mind", currency, width, lay, now),
-        SampleKind::Refund => format_refund_lines(&r, biz, 500.0, "partial", "SAMPLE SUPERVISOR", "Damaged item", currency, width, lay, now),
+        SampleKind::Refund => format_refund_lines(&r, biz, 500.0, "partial", "SAMPLE SUPERVISOR", "Damaged item", currency, width, lay, now, &[]),
         SampleKind::Sale => format_sale_lines(&Receipt { gct_rate: Some(gct_rate_pct / 100.0), ..r }, biz, currency, width, lay),
     }
 }

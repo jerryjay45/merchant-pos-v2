@@ -2216,6 +2216,26 @@ mod ui_tests {
         ctx.users.close_shift(session, 10_000, sam).unwrap();
         r.invoke_open("refund".into());
         assert!(r.get_payers().row_count() == 1 || s.get_message().contains("none is open"), "{}", s.get_message());
+
+        // a drawer that shouldn't hold the cash is pointed out, and the office isn't
+        let ann = ctx.users.add_user("Ann", "ann", "x", Role::Cashier, true).unwrap();
+        ctx.users.open_session_for(ann, Some(0), ann).unwrap();
+        sell();
+        s.invoke_run_search();
+        s.invoke_pick(0);
+        r.invoke_open("refund".into());
+        let payer = |name: &str| {
+            let names: Vec<String> = r.get_payers().iter().map(|p| p.to_string()).collect();
+            names.iter().position(|p| p.to_lowercase().contains(&name.to_lowercase())).unwrap_or_else(|| panic!("{name} not in {names:?}; {}", r.get_error())) as i32
+        };
+        r.set_payer_index(payer("Ann"));
+        r.invoke_payer_changed();
+        assert!(r.get_warning().contains("$0.00"), "{}", r.get_warning());
+        let shift = ctx.users.open_shifts().unwrap()[0].0;
+        ctx.users.set_float(shift, 50_000, ann).unwrap();
+        r.invoke_payer_changed();
+        assert_eq!(r.get_warning().to_string(), "");
+        r.invoke_close();
     }
 
     #[test]

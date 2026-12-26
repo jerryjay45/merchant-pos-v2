@@ -115,6 +115,10 @@ for width in (32, 38, 56):
                 for rtype in (("full", "partial", "weird") if (width == 38 and bi == 0) else ("full", "partial")):
                     add("refund", {"receipt": r, "biz": b, "refund_amount": 500.0 if rtype != "full" else r["total"], "refund_type": rtype, "refunded_by": by, "reason": reason},
                         L, width, "$", rf.format_refund_lines(r, b, 500.0 if rtype != "full" else r["total"], rtype, by, reason, "$", width))
+                    came = [{"product_name": "SERGE COOL FRUIT CHERRY PINE 200ML SINGLE BOTTLE", "quantity": 2, "line_amount": 110.0},
+                            {"product_name": "FLOUR", "quantity": 0.5, "unit": "lb", "line_amount": 1234567.0}]
+                    add("refund", {"receipt": r, "biz": b, "refund_amount": 110.0, "refund_type": rtype, "refunded_by": by, "reason": reason, "items": came},
+                        L, width, "$", rf.format_refund_lines(r, b, 110.0, rtype, by, reason, "$", width, items=came))
 
 # ---- session reports
 def session(**kw):

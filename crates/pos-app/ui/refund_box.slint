@@ -13,6 +13,8 @@ export global RefundState {
     in property <string> note;
     in property <[RefundRow]> rows;
     in property <string> total;
+    in property <string> warning;
+    callback payer-changed();
     in property <[string]> payers;
     in-out property <int> payer-index;
     in-out property <string> reason;
@@ -51,8 +53,9 @@ export component RefundBox inherits Rectangle {
                 spacing: 6px;
                 Text { text: RefundState.total; font-size: 15px; font-weight: 800; color: Theme.text; horizontal-alignment: right; }
                 Text { text: "Money comes from"; font-size: 12px; color: Theme.label; }
-                Select { options: RefundState.payers; index <=> RefundState.payer-index; }
+                Select { options: RefundState.payers; index <=> RefundState.payer-index; selected(i) => { RefundState.payer-changed(); } }
             }
+            if RefundState.box == "refund" && RefundState.warning != "" : Text { text: "⚠  " + RefundState.warning; font-size: 12px; font-weight: 700; color: #B45309; wrap: word-wrap; }
             Text { text: "Reason"; font-size: 12px; color: Theme.label; }
             Field { text <=> RefundState.reason; placeholder: "Required"; }
             if RefundState.error != "" : Text { text: RefundState.error; font-size: 12px; color: #B03030; wrap: word-wrap; }

@@ -5,7 +5,7 @@
 //! may pay, and whether the sale's shift is still open, are checked by the caller: sessions live
 //! in another database.
 
-use pos_core::{clean_qty, fmt_qty, StorageError};
+use pos_core::{receipt_format::RefundedItem, clean_qty, fmt_qty, StorageError};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{storage, SalesDb};
@@ -53,6 +53,8 @@ pub struct Reversal {
     pub kind: &'static str,
     /// (product id, quantity) to put back.
     pub stock: Vec<(i64, f64)>,
+    /// What was given back, for the slip (empty for a void: its slip lists the sale).
+    pub items: Vec<RefundedItem>,
 }
 
 fn lines(conn: &Connection, receipt_id: i64) -> Result<Vec<RefundableLine>, StorageError> {
@@ -147,7 +149,7 @@ impl SalesDb {
         let items: Vec<(i64, f64, f64)> = all.iter().filter(|l| l.sold > 0.0).map(|l| (l.item_id, l.sold, l.amount(l.sold))).collect();
         let amount = record(&tx, receipt_id, by, "void", reason, None, &items).map_err(text)?;
         tx.commit().map_err(text)?;
-        Ok(Reversal { amount, kind: "void", stock: all.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.sold)).collect() })
+        Ok(Reversal { amount, kind: "void", stock: all.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.sold)).collect(), items: Vec::new() })
     }
 
     /// Gives back `wanted` (receipt item id, quantity). `paid` is the open shift whose drawer the
@@ -162,6 +164,7 @@ impl SalesDb {
         let all = lines(&tx, receipt_id).map_err(|e| e.to_string())?;
         let mut items = Vec::new();
         let mut stock = Vec::new();
+        let mut given = Vec::new();
         for (item, qty) in wanted {
             let line = all.iter().find(|l| l.item_id == *item).ok_or("That line is not on this receipt.")?;
             let qty = clean_qty(*qty);
@@ -172,6 +175,7 @@ impl SalesDb {
                 return Err(format!("Cannot refund {} of \"{}\": only {} of {} remain.", fmt_qty(qty), line.name, fmt_qty(line.left), fmt_qty(line.sold)));
             }
             items.push((*item, qty, line.amount(qty)));
+            given.push(RefundedItem { product_name: line.name.clone(), quantity: qty, unit: line.unit.clone(), amount: line.amount(qty) });
             if line.product_id > 0 {
                 stock.push((line.product_id, qty));
             }
@@ -187,7 +191,7 @@ impl SalesDb {
             tx.execute("UPDATE receipts SET status = 'refunded' WHERE id = ?1", [receipt_id]).map_err(text)?;
         }
         tx.commit().map_err(text)?;
-        Ok(Reversal { amount, kind, stock })
+        Ok(Reversal { amount, kind, stock, items: given })
     }
 }
 
@@ -233,7 +237,8 @@ mod tests {
         assert!(!db.was_refunded(id).unwrap(), "a refused refund records nothing");
 
         let done = db.refund_receipt(id, 2, "damaged", &[(cola.item_id, 1.0)], 7).unwrap();
-        assert_eq!(done, Reversal { amount: 33.33, kind: "partial", stock: vec![(1, 1.0)] });
+        assert_eq!((done.amount, done.kind, done.stock.clone()), (33.33, "partial", vec![(1, 1.0)]));
+        assert_eq!((done.items[0].product_name.as_str(), done.items[0].amount), ("COLA", 33.33));
         assert_eq!(status(&db, id), "completed");
         assert!(db.void_receipt(id, 2, "x").unwrap_err().contains("already refunded"));
 
