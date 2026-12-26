@@ -2193,7 +2193,15 @@ mod ui_tests {
         // part refund of the other, paid by the open shift
         s.invoke_pick(1);
         r.invoke_open("refund".into());
-        assert_eq!((r.get_rows().row_count(), r.get_total().to_string()), (1, "Refund total: $100.00".to_string()));
+        assert_eq!((r.get_rows().row_count(), r.get_total().to_string()), (1, "Refund total: $0.00".to_string()));
+        assert_eq!(r.get_rows().row_data(0).unwrap().qty.to_string(), "", "nothing is picked to start with");
+        r.set_reason("x".into());
+        r.invoke_confirm();
+        assert!(r.get_error().contains("at least one"), "{}", r.get_error());
+        r.invoke_set_full(true);
+        assert_eq!((r.get_full(), r.get_total().to_string()), (true, "Refund total: $100.00".to_string()));
+        r.invoke_set_full(false);
+        assert_eq!(r.get_total().to_string(), "Refund total: $0.00");
         r.invoke_qty_edited(0, "9".into());
         r.set_reason("damaged".into());
         r.invoke_confirm();
@@ -2228,6 +2236,7 @@ mod ui_tests {
             let names: Vec<String> = r.get_payers().iter().map(|p| p.to_string()).collect();
             names.iter().position(|p| p.to_lowercase().contains(&name.to_lowercase())).unwrap_or_else(|| panic!("{name} not in {names:?}; {}", r.get_error())) as i32
         };
+        r.invoke_set_full(true);
         r.set_payer_index(payer("Ann"));
         r.invoke_payer_changed();
         assert!(r.get_warning().contains("$0.00"), "{}", r.get_warning());

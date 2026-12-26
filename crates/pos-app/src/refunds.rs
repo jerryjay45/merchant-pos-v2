@@ -107,23 +107,16 @@ impl Refunds {
         let mut pending = Pending { receipt, ..Default::default() };
         if kind == "refund" {
             pending.lines = lines.into_iter().filter(|l| l.left > 0.0).collect();
-            pending.typed = pending.lines.iter().map(|l| fmt_qty(l.left)).collect();
+            // nothing is picked until asked for
+            pending.typed = vec![String::new(); pending.lines.len()];
             let (ids, names) = self.payers()?;
             pending.payers = ids;
             s.set_payers(ModelRc::new(VecModel::from(names)));
             s.set_payer_index(0);
-            s.set_rows(ModelRc::new(VecModel::from(
-                pending
-                    .lines
-                    .iter()
-                    .map(|l| {
-                        let unit = l.unit.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
-                        RefundRow { name: l.name.as_str().into(), left: format!("{} of {}{unit} left", fmt_qty(l.left), fmt_qty(l.sold)).into(), qty: fmt_qty(l.left).into() }
-                    })
-                    .collect::<Vec<_>>(),
-            )));
+            s.set_full(false);
+            Self::show_rows(&s, &pending);
             s.set_title(format!("Refund receipt {number}").into());
-            s.set_note("Change a quantity to refund only part; 0 leaves a line out. This can't be undone.".into());
+            s.set_note("Enter how many of each item came back, or choose Full refund. This can't be undone.".into());
         } else {
             s.set_title(format!("Void receipt {number}?").into());
             s.set_note("The whole sale is cancelled. This can't be undone.".into());
@@ -134,6 +127,32 @@ impl Refunds {
         s.set_box(kind.into());
         self.total(win);
         Ok(())
+    }
+
+    fn show_rows(s: &RefundState, p: &Pending) {
+        let rows: Vec<RefundRow> = p
+            .lines
+            .iter()
+            .zip(&p.typed)
+            .map(|(l, typed)| {
+                let unit = l.unit.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+                RefundRow { name: l.name.as_str().into(), left: format!("{} of {}{unit} left", fmt_qty(l.left), fmt_qty(l.sold)).into(), qty: typed.as_str().into() }
+            })
+            .collect();
+        s.set_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// "Full refund" fills in everything left; "Choose items" starts from nothing again.
+    pub fn set_full(&self, win: &SupervisorWindow, full: bool) {
+        let s = win.global::<RefundState>();
+        {
+            let mut p = self.pending.borrow_mut();
+            p.typed = p.lines.iter().map(|l| if full { fmt_qty(l.left) } else { String::new() }).collect();
+            Self::show_rows(&s, &p);
+        }
+        s.set_full(full);
+        s.set_error("".into());
+        self.total(win);
     }
 
     /// (item, quantity) as typed; a blank or 0 leaves the line out.
@@ -203,6 +222,7 @@ impl Refunds {
             *t = text.to_string();
         }
         win.global::<RefundState>().set_error("".into());
+        win.global::<RefundState>().set_full(false);
         self.total(win);
     }
 

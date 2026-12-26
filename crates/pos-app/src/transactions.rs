@@ -253,6 +253,14 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>, me: i
                 }
             });
         }
+        {
+            let e = env.clone();
+            r.on_set_full(move |full| {
+                if let Some(w) = e.weak.upgrade() {
+                    e.refunds.set_full(&w, full);
+                }
+            });
+        }
         let e = env.clone();
         r.on_close(move || {
             if let Some(w) = e.weak.upgrade() {
