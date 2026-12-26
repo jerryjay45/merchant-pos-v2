@@ -180,7 +180,7 @@ impl Env {
 
         s.set_tender(model(vec![
             row("Total Collected", self.money(m.gross), true),
-            row("Refunds", self.money(m.refunds), false),
+            row("Refunds", self.money(-m.refunds), false),
             row("Net Revenue", self.money(m.gross - m.refunds), true),
             row("Cash", self.money(m.cash), false),
             row("Card", self.money(m.card), false),
@@ -188,10 +188,10 @@ impl Env {
 
         let mut voids = vec![
             row(format!("Voids ({})", data.voided.len()), self.money(data.voided.iter().map(|v| v.total).sum()), false),
-            row(format!("Refunds ({})", data.refunds.len()), self.money(m.refunds), false),
+            row(format!("Refunds ({})", data.refunds.len()), self.money(-m.refunds), false),
         ];
         voids.extend(data.voided.iter().map(|v| row(format!("{}  ·  Void", v.receipt_number), self.money(v.total), false)));
-        voids.extend(data.refunds.iter().map(|r| row(format!("{}  ·  Refund", r.receipt_number), self.money(r.amount), false)));
+        voids.extend(data.refunds.iter().map(|r| row(format!("{}  ·  Refund", r.receipt_number), self.money(-r.amount), false)));
         if voids.len() == 2 {
             voids.push(row("None this session", "", false));
         }
@@ -201,7 +201,7 @@ impl Env {
         if let Some(c) = &data.cash {
             drawer.push(row("Opening float", self.money(c.float), false));
             drawer.push(row("Cash sales", self.money(c.cash_sales), false));
-            drawer.push(row("Cash refunds", self.money(c.cash_refunds), false));
+            drawer.push(row("Cash refunds", self.money(-c.cash_refunds), false));
             if c.paid_outs != 0.0 {
                 drawer.push(row("Paid-outs", self.money(-c.paid_outs), false));
             }

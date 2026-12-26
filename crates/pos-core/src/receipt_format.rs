@@ -684,6 +684,16 @@ pub fn format_void_lines(r: &Receipt, biz: &Biz, voided_by: &str, reason: &str, 
 
 /// A refund receipt. `refund_type` is "full" or "partial".
 #[allow(clippy::too_many_arguments)]
+/// One line of what a refund gave back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefundedItem {
+    pub product_name: String,
+    pub quantity: f64,
+    pub unit: Option<String>,
+    pub amount: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn format_refund_lines(
     r: &Receipt,
     biz: &Biz,
@@ -695,6 +705,7 @@ pub fn format_refund_lines(
     width: usize,
     lay: &Layout,
     now: &str,
+    items: &[RefundedItem],
 ) -> Vec<Line> {
     let w = width;
     let mut lines = header(biz, w, lay);
@@ -714,6 +725,19 @@ pub fn format_refund_lines(
             lines.push(normal(l));
         }
         lines.push(normal(""));
+    }
+    // what came back: the amounts add up to the refund amount below
+    if !items.is_empty() {
+        lines.push(normal("Refunded Items:"));
+        for it in items {
+            lines.extend(wrap(&it.product_name, w, 0).into_iter().map(normal));
+            let unit = it.unit.as_deref().filter(|u| !u.is_empty()).map(|u| format!(" {u}")).unwrap_or_default();
+            let qty = format!("  Qty {}{unit}", fmt_qty(it.quantity));
+            let amount = cur(it.amount, currency);
+            let gap = w.saturating_sub(qty.chars().count() + amount.chars().count()).max(1);
+            lines.push(normal(format!("{qty}{}{amount}", " ".repeat(gap))));
+        }
+        lines.push(line(div(w, '-'), LineKind::Div));
     }
     lines.push(normal(right("Original Total:", &cur(r.total, currency), w)));
     lines.push(line(div(w, '-'), LineKind::Div));

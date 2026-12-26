@@ -39,6 +39,28 @@ CREATE TABLE IF NOT EXISTS receipt_items (
     line_total      REAL    NOT NULL,
     unit            TEXT    DEFAULT NULL
 );
+CREATE TABLE IF NOT EXISTS refunds (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    receipt_id      INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL,
+    refund_type     TEXT    NOT NULL CHECK(refund_type IN ('void','partial','full','exchange')),
+    reason          TEXT    NOT NULL DEFAULT '',
+    amount          REAL    NOT NULL DEFAULT 0.0,
+    paid_session_id INTEGER DEFAULT NULL,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE TABLE IF NOT EXISTS refund_items (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    refund_id                INTEGER NOT NULL REFERENCES refunds(id)       ON DELETE CASCADE,
+    receipt_item_id          INTEGER NOT NULL REFERENCES receipt_items(id) ON DELETE CASCADE,
+    quantity                 INTEGER NOT NULL CHECK(quantity > 0),
+    line_amount              REAL    NOT NULL DEFAULT 0.0,
+    exchange_for_name        TEXT    DEFAULT NULL,
+    exchange_for_product_id  INTEGER DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_refunds_receipt     ON refunds(receipt_id);
+CREATE INDEX IF NOT EXISTS idx_refund_items_refund ON refund_items(refund_id);
+CREATE INDEX IF NOT EXISTS idx_refund_items_ritem  ON refund_items(receipt_item_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_number  ON receipts(receipt_number);
 CREATE INDEX IF NOT EXISTS idx_receipts_session ON receipts(session_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_date    ON receipts(created_at);
@@ -66,7 +88,7 @@ impl SalesDb {
         conn.execute_batch("PRAGMA synchronous=FULL;").map_err(storage)?;
         conn.execute_batch(SCHEMA).map_err(storage)?;
         // columns added since the first version: the same upgrades as Python's init_db
-        for (table, column, ddl) in [("receipts", "gct_rate", "REAL DEFAULT NULL"), ("receipt_items", "unit", "TEXT DEFAULT NULL")] {
+        for (table, column, ddl) in [("receipts", "gct_rate", "REAL DEFAULT NULL"), ("receipt_items", "unit", "TEXT DEFAULT NULL"), ("refunds", "paid_session_id", "INTEGER DEFAULT NULL")] {
             if conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0")).is_err() {
                 conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
             }
@@ -183,7 +205,8 @@ impl ShiftRepository for UsersDb {
 
 /// `_decrement_stock_on`: a case takes its units from what it is made of; a variant-group member
 /// takes from the group.
-fn take(conn: &Connection, id: i64, qty: f64) -> rusqlite::Result<()> {
+/// A negative `qty` puts stock back (`_increment_stock_on`).
+fn take(conn: &Connection, id: i64, qty: f64, reason: &str) -> rusqlite::Result<()> {
     let row = conn
         .query_row(
             "SELECT is_case, case_qty, case_product_id, case_variant_group_id, variant_group_id FROM products WHERE id = ?1",
@@ -207,8 +230,8 @@ fn take(conn: &Connection, id: i64, qty: f64) -> rusqlite::Result<()> {
     };
     conn.execute(&format!("UPDATE {table} SET stock = ROUND(stock - ?1, 3) WHERE id = ?2"), params![amount, target])?;
     conn.execute(
-        "INSERT INTO stock_adjustments (product_id, variant_group_id, qty_change, reason) VALUES (?1, ?2, ?3, 'Sale')",
-        params![product, group, -amount],
+        "INSERT INTO stock_adjustments (product_id, variant_group_id, qty_change, reason) VALUES (?1, ?2, ?3, ?4)",
+        params![product, group, -amount, reason],
     )?;
     Ok(())
 }
@@ -218,7 +241,19 @@ impl SaleStock for ProductsDb {
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
         for (id, qty) in lines {
-            take(&tx, *id, clean_qty(*qty)).map_err(storage)?;
+            take(&tx, *id, clean_qty(*qty), "Sale").map_err(storage)?;
+        }
+        tx.commit().map_err(storage)
+    }
+}
+
+impl ProductsDb {
+    /// Puts back what a void or refund returned: all of it, or none.
+    pub fn give_back(&self, lines: &[(i64, f64)]) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        for (id, qty) in lines {
+            take(&tx, *id, -clean_qty(*qty), "Void/Refund").map_err(storage)?;
         }
         tx.commit().map_err(storage)
     }

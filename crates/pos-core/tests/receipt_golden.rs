@@ -7,7 +7,7 @@ use pos_core::{
     escpos::Line,
     print_layout::Layout,
     receipt_format::{
-        format_refund_lines, format_sale_lines, format_session_lines, format_void_lines, session_label, Biz, CashSummary, GroupTotal, Receipt, ReportType,
+        format_refund_lines, RefundedItem, format_sale_lines, format_session_lines, format_void_lines, session_label, Biz, CashSummary, GroupTotal, Receipt, ReportType,
         SaleItem, SessionInfo,
         CashRemoved, RefundPaid, SessionMoney, SessionReport, SessionTotals, VoidedReceipt,
     },
@@ -146,6 +146,20 @@ fn every_receipt_the_python_formatter_prints_comes_out_the_same() {
                 width,
                 &lay,
                 &now,
+                &a["items"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|i| RefundedItem {
+                                product_name: s(&i["product_name"]),
+                                quantity: num(&i["quantity"]),
+                                unit: i["unit"].as_str().map(str::to_string),
+                                amount: num(&i["line_amount"]),
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
             ),
             "session" => {
                 let receipts: Vec<Receipt> = a["all_receipts"].as_array().map(|r| r.iter().map(receipt_of).collect()).unwrap_or_default();

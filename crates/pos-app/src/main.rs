@@ -31,6 +31,7 @@ mod product_stock;
 mod quick_keys;
 mod supervisor;
 mod till;
+mod refunds;
 mod reports;
 mod transactions;
 mod session_report;
@@ -2134,10 +2135,114 @@ mod ui_tests {
         assert!(out.get(), "OK logs out");
     }
 
+    fn a_sale_can_be_voided_or_refunded_from_transactions() {
+        use crate::{RefundState, TransactionsState};
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository, DrawerRepository, SalesRepository, StockRepository, TakingsRepository};
+        use slint::{ComponentHandle, Model};
+        let (win, ctx, printers) = printer_window();
+        ctx.config.set("stock_tracking", "1").unwrap();
+        let sam = ctx.users.add_user("Sam", "sam", "x", Role::Cashier, true).unwrap();
+        ctx.users.open_session_for(sam, Some(50_000), sam).unwrap();
+        let session = ctx.users.open_shifts().unwrap()[0].0;
+        let cola = ctx.products.add(&pw("111", "COLA", 100, 150), 0.10).unwrap();
+        let stock = || ctx.products.stock_of(cola).unwrap().unwrap().stock;
+        let sell = || {
+            let line = pos_core::SaleLine { product_id: cola, barcode: "111".into(), name: "COLA".into(), qty: 4.0, unit: None, unit_price: 2_500, discount: 0, gct: 0, total: 10_000 };
+            let sale = pos_core::NewSale {
+                user_id: sam,
+                session_id: session,
+                lines: vec![line],
+                subtotal: 10_000,
+                gct: 0,
+                discount: 0,
+                total: 10_000,
+                method: pos_core::PayMethod::Cash,
+                tender: pos_core::Tender { cash: Some(10_000), card: None, change: 0 },
+                gct_rate: 0.165,
+            };
+            ctx.sales.save_sale(&sale, "01").unwrap();
+        };
+        sell();
+        sell();
+        let start = stock();
+        win.invoke_area_selected("sales".into());
+        win.invoke_page_selected("transactions".into());
+        pump();
+        let s = win.global::<TransactionsState>();
+        let r = win.global::<RefundState>();
+
+        // void the first one listed: a reason is required, then stock and drawer follow
+        s.invoke_pick(0);
+        assert!(s.get_can_void() && s.get_can_refund(), "{}", s.get_void_note());
+        r.invoke_open("void".into());
+        r.invoke_confirm();
+        assert!(r.get_error().contains("reason"), "{}", r.get_error());
+        r.set_reason("wrong items".into());
+        let before = printers.mock.jobs().len();
+        r.invoke_confirm();
+        pump();
+        assert_eq!(r.get_box().to_string(), "", "{}", r.get_error());
+        assert!(s.get_message().contains("Voided $100.00"), "{}", s.get_message());
+        assert_eq!(stock(), start + 4.0);
+        assert!(!s.get_can_void() && !s.get_can_refund());
+        let slips = printers.mock.jobs();
+        assert_eq!(slips.len(), before + 1);
+        assert!(String::from_utf8_lossy(&slips[before].1).contains("VOID"));
+        assert!(!slips[before].1.windows(2).any(|w| w == [0x1B, b'p']), "no drawer kick");
+
+        // part refund of the other, paid by the open shift
+        s.invoke_pick(1);
+        r.invoke_open("refund".into());
+        assert_eq!((r.get_rows().row_count(), r.get_total().to_string()), (1, "Refund total: $100.00".to_string()));
+        r.invoke_qty_edited(0, "9".into());
+        r.set_reason("damaged".into());
+        r.invoke_confirm();
+        assert!(r.get_error().contains("only 4 of 4"), "{}", r.get_error());
+        r.invoke_qty_edited(0, "1".into());
+        r.invoke_confirm();
+        pump();
+        assert!(s.get_message().contains("Refunded $25.00"), "{} {}", r.get_error(), s.get_message());
+        assert_eq!(stock(), start + 5.0);
+        assert_eq!(ctx.sales.takings(session).unwrap().cash_refunds, 2_500);
+        assert!(!s.get_can_void() && s.get_can_refund() && s.get_void_note().contains("refunded"));
+        // and it shows without opening the refund box
+        assert_eq!(s.get_rows().row_data(1).unwrap().status.to_string(), "Part refunded");
+        assert_eq!(s.get_lines().row_data(0).unwrap().returned.to_string(), "1 refunded");
+        assert_eq!(s.get_refunded().to_string(), "Refunded: $25.00  |  Kept: $75.00");
+        let history = s.get_history().row_data(0).unwrap();
+        assert!(history.starts_with("Refunded $25.00") && history.ends_with("damaged"), "{history}");
+
+        // with the shift closed only the office can pay, and a supervisor needs the permission
+        ctx.users.close_shift(session, 10_000, sam).unwrap();
+        r.invoke_open("refund".into());
+        assert!(r.get_payers().row_count() == 1 || s.get_message().contains("none is open"), "{}", s.get_message());
+
+        // a drawer that shouldn't hold the cash is pointed out, and the office isn't
+        let ann = ctx.users.add_user("Ann", "ann", "x", Role::Cashier, true).unwrap();
+        ctx.users.open_session_for(ann, Some(0), ann).unwrap();
+        sell();
+        s.invoke_run_search();
+        s.invoke_pick(0);
+        r.invoke_open("refund".into());
+        let payer = |name: &str| {
+            let names: Vec<String> = r.get_payers().iter().map(|p| p.to_string()).collect();
+            names.iter().position(|p| p.to_lowercase().contains(&name.to_lowercase())).unwrap_or_else(|| panic!("{name} not in {names:?}; {}", r.get_error())) as i32
+        };
+        r.set_payer_index(payer("Ann"));
+        r.invoke_payer_changed();
+        assert!(r.get_warning().contains("$0.00"), "{}", r.get_warning());
+        let shift = ctx.users.open_shifts().unwrap()[0].0;
+        ctx.users.set_float(shift, 50_000, ann).unwrap();
+        r.invoke_payer_changed();
+        assert_eq!(r.get_warning().to_string(), "");
+        r.invoke_close();
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("a_sale_can_be_voided_or_refunded_from_transactions", a_sale_can_be_voided_or_refunded_from_transactions),
             ("a_shift_from_float_check_to_confirmed_count", a_shift_from_float_check_to_confirmed_count),
             ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),
             ("the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo", the_receipt_page_previews_unsaved_changes_saves_and_prints_the_logo),
