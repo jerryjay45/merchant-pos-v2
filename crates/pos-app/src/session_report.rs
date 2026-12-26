@@ -49,6 +49,8 @@ pub fn gather(ctx: &Ctx, session: i64) -> Result<Data, String> {
         r
     }).collect();
 
+    figures.money.no_sale_opens = record.drawer_opens;
+
     let count_by = CountBy::load(&*ctx.config).map_err(text)?;
     let shift = ctx.users.shift_state(session).map_err(text)?;
     let takings = ctx.sales.takings(session).map_err(text)?;

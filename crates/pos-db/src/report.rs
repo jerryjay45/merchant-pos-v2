@@ -67,6 +67,18 @@ impl SalesDb {
             },
         )
         .map_err(storage)?;
+        let number = |order: &str| {
+            conn.query_row(&format!("SELECT receipt_number FROM receipts WHERE session_id = ?1 ORDER BY id {order} LIMIT 1"), [session_id], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(storage)
+        };
+        (out.money.first_receipt, out.money.last_receipt) = (number("ASC")?, number("DESC")?);
+        let mut stmt = conn.prepare("SELECT DISTINCT gct_rate FROM receipts WHERE session_id = ?1 AND status <> 'voided'").map_err(storage)?;
+        let rates: Vec<Option<f64>> = stmt.query_map([session_id], |r| r.get(0)).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+        out.money.gct_rate = match rates[..] {
+            [rate] => rate,
+            _ => None,
+        };
         let mut stmt = conn
             .prepare(
                 "SELECT COALESCE(ri.product_id, 0), ri.quantity, ri.line_total FROM receipt_items ri

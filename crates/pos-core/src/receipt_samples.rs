@@ -122,7 +122,15 @@ pub fn sample_session_voided() -> Vec<VoidedReceipt> {
 pub fn sample_money(receipts: &[Receipt]) -> SessionMoney {
     let gross: f64 = receipts.iter().map(|r| r.total).sum();
     let card: f64 = receipts.iter().filter(|r| r.payment_method == "card").map(|r| r.total).sum();
-    SessionMoney { gross, refunds: 500.0, gct_net: receipts.iter().map(|r| r.gct_amount).sum(), cash: gross - card, card, exchanges: 0 }
+    SessionMoney {
+        gross, refunds: 500.0, gct_net: receipts.iter().map(|r| r.gct_amount).sum(), cash: gross - card,
+        card,
+        exchanges: 0,
+        gct_rate: None,
+        no_sale_opens: 1,
+        first_receipt: Some("01-0001".into()),
+        last_receipt: Some("01-0004".into()),
+    }
 }
 
 pub fn sample_session_totals(receipts: &[Receipt], voided: &[VoidedReceipt]) -> SessionTotals {
@@ -213,7 +221,7 @@ pub fn preview_lines(kind: SampleKind, biz: &Biz, currency: &str, lay: &Layout, 
                 width,
                 cash: None,
                 layout: lay,
-                money: Some(&sample_money(&receipts)),
+                money: Some(&SessionMoney { gct_rate: Some(gct_rate_pct / 100.0), ..sample_money(&receipts) }),
                 refunds: &[RefundPaid {
                     receipt_number: "01-0001".into(),
                     amount: 500.0,

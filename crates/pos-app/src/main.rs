@@ -2048,7 +2048,7 @@ mod ui_tests {
         assert!(win.get_menu_status().contains("sent"), "{}", win.get_menu_status());
         let slip = String::from_utf8_lossy(&paper.mock.jobs()[before].1).into_owned();
         assert!(slip.contains("X-REPORT") || slip.contains("X REPORT"), "{slip}");
-        assert!(slip.contains("SALES TOTALS") && slip.contains("3.49") && !slip.contains("333.49"), "{slip}");
+        assert!(slip.contains("Gross sales (before GCT):") && slip.contains("TOTAL:") && slip.contains("3.49") && !slip.contains("333.49"), "{slip}");
 
         win.invoke_menu_choose(4);
         win.invoke_ask_ok();
