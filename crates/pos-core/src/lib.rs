@@ -19,6 +19,7 @@ pub mod nav;
 pub mod product;
 pub mod quantity;
 pub mod item_group_form;
+pub mod labels;
 pub mod escpos;
 pub mod pack_form;
 pub mod pickup_ticket;
