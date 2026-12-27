@@ -164,7 +164,7 @@ component SettingsShell inherits Rectangle {
 
 export component BusinessPage inherits SettingsShell {
     title: "Business Information";
-    save-text: "💾  Save Business Info";
+    save-text: "Save Business Info";
     status-text: BusinessState.status;
     status-ok: BusinessState.status-ok;
     save => { BusinessState.save(); }
@@ -205,7 +205,7 @@ export component BusinessPage inherits SettingsShell {
 
 export component TaxPage inherits SettingsShell {
     title: "Tax & Currency";
-    save-text: "💾  Save Tax & Currency";
+    save-text: "Save Tax & Currency";
     status-text: TaxState.status;
     status-ok: TaxState.status-ok;
     save => { TaxState.save(); }
@@ -247,7 +247,7 @@ export component TaxPage inherits SettingsShell {
 
 export component CheckoutPage inherits SettingsShell {
     title: "Checkout & Appearance";
-    save-text: "💾  Save Checkout & Appearance";
+    save-text: "Save Checkout & Appearance";
     status-text: CheckoutState.status;
     status-ok: CheckoutState.status-ok;
     save => { CheckoutState.save(); }
@@ -274,7 +274,7 @@ export component CheckoutPage inherits SettingsShell {
 
 export component DrawerPage inherits SettingsShell {
     title: "Cash Drawer";
-    save-text: "💾  Save Cash Drawer";
+    save-text: "Save Cash Drawer";
     status-text: DrawerState.status;
     status-ok: DrawerState.status-ok;
     save => { DrawerState.save(); }
@@ -313,7 +313,7 @@ export component DrawerPage inherits SettingsShell {
 
 export component PermissionsPage inherits SettingsShell {
     title: "Cashier Permissions";
-    save-text: "💾  Save Permissions";
+    save-text: "Save Permissions";
     status-text: PermState.status;
     status-ok: PermState.status-ok;
     save => { PermState.save(); }

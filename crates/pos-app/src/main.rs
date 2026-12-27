@@ -2358,3 +2358,35 @@ mod ui_tests {
         assert!(failed.is_empty(), "these UI scenarios failed: {failed:?}");
     }
 }
+
+#[cfg(test)]
+mod screen_characters {
+    /// Windows draws a missing symbol as an empty box. Only characters its standard UI font has
+    /// (and the tick and warning sign, seen working there) may be used on screen.
+    #[test]
+    fn the_screens_use_only_characters_windows_can_draw() {
+        const ALLOWED: &str = "·×÷–—“”‘’•…‹›←→−▲▼✓⚠";
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut bad = Vec::new();
+        let mut folders = vec![root.join("ui"), root.join("src")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // test code and comments never reach the screen
+                let shown = text.split("#[cfg(test)]").next().unwrap_or_default();
+                for line in shown.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                    let code = line.split(" // ").next().unwrap_or_default();
+                    bad.extend(code.chars().filter(|c| !c.is_ascii() && !ALLOWED.contains(*c)).map(|c| format!("{c} in {}", path.display())));
+                }
+            }
+        }
+        bad.sort();
+        bad.dedup();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+}

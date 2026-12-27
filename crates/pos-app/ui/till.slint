@@ -249,7 +249,7 @@ export component TillWindow inherits Window {
                     }
                 }
                 Text { text: root.clock; color: #9a9690; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                Btn { x: parent.width - 100px; y: 7px; width: 86px; height: 30px; radius: 15px; fill: Theme.accent; ink: Theme.dark; text: "Logout  ↗"; clicked => { root.logout(); } }
+                Btn { x: parent.width - 100px; y: 7px; width: 86px; height: 30px; radius: 15px; fill: Theme.accent; ink: Theme.dark; text: "Logout"; clicked => { root.logout(); } }
             }
             HorizontalLayout {
                 // quick keys
@@ -293,7 +293,7 @@ export component TillWindow inherits Window {
                             border-radius: 16px;
                             border-width: 2px;
                             text <=> root.search;
-                            placeholder: "Scan or search products  ·  ↵ on empty = Checkout";
+                            placeholder: "Scan or search products  ·  Enter on empty = Checkout";
                             force-upper: true;
                             edited(t) => { root.search-edited(); }
                             accepted => { root.search-enter(); }
@@ -365,7 +365,7 @@ export component TillWindow inherits Window {
                                 Cell { text: l.total; font-weight: 700; }
                                 Rectangle {
                                     width: 60px;
-                                    Btn { x: 17px; y: 6px; width: 26px; height: 26px; radius: 5px; text: "✕"; fill: Theme.red; clicked => { root.remove(i); } }
+                                    Btn { x: 17px; y: 6px; width: 26px; height: 26px; radius: 5px; text: "×"; fill: Theme.red; clicked => { root.remove(i); } }
                                 }
                             }
                         }
@@ -397,9 +397,9 @@ export component TillWindow inherits Window {
                             padding: 10px;
                             spacing: 8px;
                             Side { text: "Clear Cart"; clicked => { root.clear(); } }
-                            Side { text: "✱  Misc Item"; clicked => { root.open-misc(); } }
-                            Side { text: "▦  Price Check"; clicked => { root.open-price(); } }
-                            Side { text: "⊘  Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
+                            Side { text: "Misc Item"; clicked => { root.open-misc(); } }
+                            Side { text: "Price Check"; clicked => { root.open-price(); } }
+                            Side { text: "Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
                             Side { text: "Open Drawer"; clicked => { root.open-drawer(); } }
                             Side { text: "Supervisor"; clicked => { root.supervisor(); } }
                             if root.can-reprint : Side { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }

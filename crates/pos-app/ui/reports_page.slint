@@ -132,10 +132,10 @@ export component ReportsPage inherits Rectangle {
                 Small { width: 34px; text: "‹"; clicked => { ReportsState.step(1); } }
                 Small { width: 34px; text: "›"; clicked => { ReportsState.step(-1); } }
                 Text { horizontal-stretch: 1; min-width: 0px; text: ReportsState.header; color: Theme.text; font-size: 13px; font-weight: 800; vertical-alignment: center; overflow: elide; }
-                if ReportsState.viewing-history : Small { width: 140px; text: "↩ Back to current"; clicked => { ReportsState.current(); } }
-                Small { width: 92px; text: "↻ Refresh"; clicked => { ReportsState.refresh(); } }
-                if ReportsState.is-open : Small { width: 82px; text: "✕ Close"; clicked => { ReportsState.ask("close"); } }
-                if ReportsState.has-cashier && !ReportsState.is-open && !ReportsState.viewing-history : Small { width: 82px; text: "＋ Open"; clicked => { ReportsState.ask("open"); } }
+                if ReportsState.viewing-history : Small { width: 140px; text: "← Back to current"; clicked => { ReportsState.current(); } }
+                Small { width: 92px; text: "Refresh"; clicked => { ReportsState.refresh(); } }
+                if ReportsState.is-open : Small { width: 82px; text: "× Close"; clicked => { ReportsState.ask("close"); } }
+                if ReportsState.has-cashier && !ReportsState.is-open && !ReportsState.viewing-history : Small { width: 82px; text: "+ Open"; clicked => { ReportsState.ask("open"); } }
                 if ReportsState.has-session : Small { width: 72px; text: "Cash"; clicked => { ReportsState.ask("cash"); } }
                 if ReportsState.has-session : Small { width: 72px; text: "Print"; clicked => { ReportsState.ask("print"); } }
             }
