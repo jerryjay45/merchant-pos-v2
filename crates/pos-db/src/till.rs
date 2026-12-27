@@ -132,3 +132,25 @@ impl TillRepository for ProductsDb {
         Ok((None, found))
     }
 }
+
+impl ProductsDb {
+    /// Products for price tags (cases left out), by name: how many match, and one page of them.
+    pub fn tag_page(&self, search: &str, offset: i64, limit: i64) -> Result<(i64, Vec<SellItem>), StorageError> {
+        let conn = self.conn.lock().map_err(storage)?;
+        let (mut filter, mut params) = (String::from(" AND p.is_case = 0"), Vec::new());
+        for word in search.split_whitespace() {
+            let (frag, p) = search_clause(&conn, word);
+            filter.push_str(&frag);
+            params.extend(p);
+        }
+        let sql = format!("{}{filter}", select());
+        let count = conn
+            .query_row(&format!("SELECT COUNT(*) FROM ({sql})"), params_from_iter(params.iter()), |r| r.get(0))
+            .map_err(storage)?;
+        params.push(Value::Integer(limit));
+        params.push(Value::Integer(offset));
+        let mut stmt = conn.prepare(&format!("{sql} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ? OFFSET ?")).map_err(storage)?;
+        let found = stmt.query_map(params_from_iter(params.iter()), read).map_err(storage)?.collect::<Result<_, _>>().map_err(storage)?;
+        Ok((count, found))
+    }
+}

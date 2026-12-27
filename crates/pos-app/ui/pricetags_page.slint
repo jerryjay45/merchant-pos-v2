@@ -1,0 +1,178 @@
+// Inventory > Price Tags (ui/supervisor/price_tag_tab.py): pick products and copies on the left,
+// see the label and save the sheets on the right.
+import "../../pos-print/fonts/LiberationSans-Bold.ttf";
+import "../../pos-print/fonts/LiberationMono-Regular.ttf";
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { AmberButton, CheckRow, Field, OutlineButton, Select } from "widgets.slint";
+
+export struct TagRow { name: string, price: string, discount: string, copies: string, ticked: bool }
+// all in millimetres; `pt` is the text size
+export struct TagText { x: float, top: float, pt: float, mono: bool, text: string, cx: float, cy: float, cw: float, ch: float }
+
+export global TagState {
+    in-out property <string> search;
+    in property <[TagRow]> rows;
+    in property <string> page-label;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    in property <string> selected;
+    in property <bool> has-selection;
+    in property <[TagText]> preview;
+    in property <float> corner;
+    in property <[string]> papers;
+    in-out property <int> paper;
+    in property <[string]> column-choices;
+    in-out property <int> columns;
+    in-out property <bool> show-name: true;
+    in-out property <bool> show-price: true;
+    in-out property <bool> show-barcode;
+    in-out property <bool> second-tier;
+    in-out property <bool> rounded: true;
+    in property <string> message;
+    in property <bool> browse;
+    in-out property <string> save-path;
+    in property <bool> failed;
+    callback searched();
+    callback page(int);
+    callback toggle(int);
+    callback copies-edited(int, string);
+    callback look(int);
+    callback select-all();
+    callback clear();
+    callback changed();
+    callback save();
+    callback save-as();
+}
+
+component Cell inherits Text {
+    color: Theme.text;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// The 62 x 35 mm label, drawn from the same layout as the PDF.
+component Preview inherits Rectangle {
+    property <length> mm: self.width / 62;
+    width: 310px;
+    height: 175px;
+    background: white;
+    Rectangle {
+        x: 0.35 * root.mm;
+        y: 0.35 * root.mm;
+        width: parent.width - 0.7 * root.mm;
+        height: parent.height - 0.7 * root.mm;
+        border-width: max(1px, 0.35 * root.mm);
+        border-color: black;
+        border-radius: TagState.corner * root.mm;
+    }
+    for t in TagState.preview : Rectangle {
+        x: t.cx * root.mm;
+        y: t.cy * root.mm;
+        width: t.cw * root.mm;
+        height: t.ch * root.mm;
+        clip: true;
+        Text {
+            x: (t.x - t.cx) * root.mm;
+            y: (t.top - t.cy) * root.mm;
+            text: t.text;
+            color: black;
+            font-family: t.mono ? "Liberation Mono" : "Liberation Sans";
+            font-weight: t.mono ? 400 : 700;
+            font-size: t.pt * 25.4 / 72 * root.mm;
+            wrap: no-wrap;
+        }
+    }
+}
+
+export component PriceTagsPage inherits Rectangle {
+    background: white;
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        // ── products ──
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Field { height: 32px; horizontal-stretch: 1; text <=> TagState.search; placeholder: "Search products…"; edited(t) => { TagState.searched(); } }
+                if TagState.search != "" : OutlineButton { width: 40px; height: 32px; text: "×"; clicked => { TagState.search = ""; TagState.searched(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                OutlineButton { width: 100px; height: 30px; horizontal-stretch: 0; text: "Select all"; clicked => { TagState.select-all(); } }
+                OutlineButton { width: 80px; height: 30px; horizontal-stretch: 0; text: "Clear"; clicked => { TagState.clear(); } }
+                Text { text: TagState.selected; color: Theme.accent-dark; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-alignment: right; }
+            }
+            ListView {
+                for r[i] in TagState.rows : Rectangle {
+                    height: 36px;
+                    background: r.ticked ? #FBEEDB : white;
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-light; }
+                    TouchArea { clicked => { TagState.look(i); } }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 22px;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 4px;
+                                border-width: 1px;
+                                border-color: r.ticked ? Theme.accent : Theme.border;
+                                background: r.ticked ? Theme.accent : white;
+                                if r.ticked : Text { text: "✓"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            TouchArea { clicked => { TagState.toggle(i); TagState.look(i); } }
+                        }
+                        Cell { horizontal-stretch: 1; min-width: 0px; text: r.name; }
+                        Cell { width: 100px; text: r.price; horizontal-alignment: right; }
+                        Cell { width: 80px; text: r.discount; horizontal-alignment: center; color: Theme.green; }
+                        VerticalLayout {
+                            width: 56px;
+                            alignment: center;
+                            if r.ticked : Field { height: 28px; text: r.copies; edited(t) => { TagState.copies-edited(i, t); } }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                if TagState.has-prev : OutlineButton { width: 80px; height: 30px; text: "← Prev"; clicked => { TagState.page(-1); } }
+                Text { text: TagState.page-label; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                if TagState.has-next : OutlineButton { width: 80px; height: 30px; text: "Next →"; clicked => { TagState.page(1); } }
+            }
+        }
+        // ── the label and the sheet ──
+        Rectangle {
+            width: 340px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+                alignment: start;
+                HorizontalLayout { alignment: center; Preview { } }
+                Text { text: "Paper"; color: Theme.label; font-size: 11px; font-weight: 700; }
+                Select { options: TagState.papers; index <=> TagState.paper; selected(i) => { TagState.changed(); } }
+                Text { text: "Labels per row"; color: Theme.label; font-size: 11px; font-weight: 700; }
+                Select { options: TagState.column-choices; index <=> TagState.columns; selected(i) => { TagState.changed(); } }
+                CheckRow { text: "Product name"; checked <=> TagState.show-name; toggled => { TagState.changed(); } }
+                CheckRow { text: "Price"; checked <=> TagState.show-price; toggled => { TagState.changed(); } }
+                CheckRow { text: "Barcode (digits)"; checked <=> TagState.show-barcode; toggled => { TagState.changed(); } }
+                CheckRow { text: "2nd discount tier"; checked <=> TagState.second-tier; toggled => { TagState.changed(); } }
+                CheckRow { text: "Rounded corners"; checked <=> TagState.rounded; toggled => { TagState.changed(); } }
+                if TagState.has-selection : AmberButton { height: 38px; text: "Save PDF"; clicked => { TagState.save(); } }
+                if TagState.has-selection && !TagState.browse : Field { height: 30px; text <=> TagState.save-path; placeholder: "Another folder, e.g. your USB stick"; }
+                if TagState.has-selection : OutlineButton { height: 32px; text: TagState.browse ? "Save PDF to…" : "Save PDF there"; clicked => { TagState.save-as(); } }
+                if TagState.message != "" : Text { text: TagState.message; color: TagState.failed ? Theme.red : Theme.green; font-size: 12px; font-weight: 700; wrap: word-wrap; }
+            }
+        }
+    }
+}

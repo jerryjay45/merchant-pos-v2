@@ -15,7 +15,7 @@ use pos_core::{
     AuthError, AuthService, BusinessInfo, ConfigRepository, Role, SetupData, SetupError, User,
     UserRepository,
 };
-use pos_db::{ConfigDb, ProductsDb, UsersDb};
+use pos_db::{ConfigDb, UsersDb};
 use slint::ComponentHandle;
 
 mod groups;
@@ -38,6 +38,8 @@ mod reports;
 mod transactions;
 mod date_filter;
 mod session_report;
+mod price_tags;
+mod startup;
 
 slint::include_modules!();
 
@@ -225,11 +227,16 @@ fn run_wizard(users: Arc<UsersDb>, config: Arc<ConfigDb>) -> Result<bool, slint:
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = data_dir();
-    std::fs::create_dir_all(&dir)?;
-    let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
-    let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
-    let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let sales = Arc::new(pos_db::SalesDb::open(dir.join("checkout.db"))?);
+    // without this a release build on Windows would just vanish
+    let failed = run(&dir);
+    if let Err(e) = &failed {
+        startup::report(&dir, &e.to_string());
+    }
+    failed
+}
+
+fn run(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let startup::Databases { users, config, products, sales } = startup::open_databases(dir)?;
     let receipts = dir.parent().map(|d| d.join("receipts"));
     let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
@@ -396,6 +403,7 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 mod ui_tests {
     use crate::ReportsState;
     use crate::TransactionsState;
+    use crate::TagState;
     use slint::ComponentHandle as _;
     use std::sync::Arc;
 
@@ -991,6 +999,46 @@ mod ui_tests {
         }
         let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
         assert!(printed.contains("T01-0052") && printed.contains("ITEM 51"), "{printed}");
+    }
+
+    fn price_tags_are_picked_previewed_and_saved_as_a_pdf() {
+        init_backend();
+        let home = std::env::temp_dir().join(format!("mpos-tags-{}", std::process::id()));
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: Some(home.join("receipts")),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        ctx.products.save(None, &pw("111", "COLA", 100, 300), None, 0.1).unwrap();
+        ctx.products.save(None, &pw("222", "JUICE", 100, 500), None, 0.1).unwrap();
+        let me = User { id: 1, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx, || {}).unwrap();
+        win.invoke_area_selected("inventory".into());
+        win.invoke_page_selected("pricetags".into());
+        let s = win.global::<TagState>();
+        assert_eq!(s.get_rows().row_count(), 2);
+        assert!(!s.get_has_selection());
+        s.set_search("jui".into());
+        s.invoke_searched();
+        assert_eq!(s.get_rows().row_count(), 1);
+        s.invoke_toggle(0);
+        s.invoke_look(0);
+        assert!(s.get_preview().iter().any(|t| t.text == "JUICE"));
+        s.invoke_copies_edited(0, "30".into());
+        s.set_search("".into());
+        s.invoke_searched();
+        s.invoke_toggle(0);
+        assert_eq!(s.get_selected().to_string(), "2 selected  (31 labels)", "a tick survives searching");
+        s.invoke_save();
+        assert!(!s.get_failed(), "{}", s.get_message());
+        assert!(s.get_message().starts_with("Saved 2 sheet(s)"), "{}", s.get_message());
+        let day = std::fs::read_dir(home.join("labels")).unwrap().next().unwrap().unwrap().path();
+        let pdf = std::fs::read_dir(day).unwrap().next().unwrap().unwrap().path();
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -2333,6 +2381,7 @@ mod ui_tests {
             ("reports_open_close_count_and_print_a_cashiers_session", reports_open_close_count_and_print_a_cashiers_session),
             ("transactions_searches_filters_pages_and_reprints", transactions_searches_filters_pages_and_reprints),
             ("transactions_filters_live_and_by_date", transactions_filters_live_and_by_date),
+            ("price_tags_are_picked_previewed_and_saved_as_a_pdf", price_tags_are_picked_previewed_and_saved_as_a_pdf),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),

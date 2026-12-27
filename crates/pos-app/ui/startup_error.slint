@@ -1,0 +1,27 @@
+// Shown when the app can't start. A release build on Windows has no console to print to.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { AmberButton } from "widgets.slint";
+
+export component StartupError inherits Window {
+    title: "POS System - could not start";
+    icon: @image-url("../../../assets/icon_256.png");
+    width: 560px;
+    height: 340px;
+    background: white;
+    in property <string> message;
+    callback dismiss();
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        Text { text: "The program could not start"; color: Theme.text; font-size: 17px; font-weight: 800; }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                Text { text: root.message; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+            }
+        }
+        AmberButton { height: 36px; text: "Close"; clicked => { root.dismiss(); } }
+    }
+}
