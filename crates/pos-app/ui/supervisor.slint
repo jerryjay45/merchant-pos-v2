@@ -256,6 +256,7 @@ component ProductsPage inherits Rectangle {
 }
 
 export component SupervisorWindow inherits Window {
+    icon: @image-url("../../../assets/icon_256.png");
     title: "POS System";
     // The app's colours are all light; keep Slint's own widgets (scroll bars) light too, whatever the desktop theme.
     init => { Palette.color-scheme = ColorScheme.light; }
