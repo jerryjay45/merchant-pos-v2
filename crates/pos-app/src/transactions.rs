@@ -1,6 +1,8 @@
 //! Sales > Transactions: find any receipt, see its lines, print it again.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+use chrono::{Datelike, Local, NaiveDate};
 
 use pos_core::{
     fmt_qty, format_money,
@@ -15,8 +17,10 @@ use pos_print::{
 };
 use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 
-use crate::{printing::Printing, refunds::Refunds, RefundState, supervisor::Ctx, SupervisorWindow, TransactionsState, TxLine, TxRow};
+use crate::{date_filter::{DateFilter, MONTHS}, printing::Printing, refunds::Refunds, CalDay, RefundState, supervisor::Ctx, SupervisorWindow, TransactionsState, TxLine, TxRow};
 
+/// How long typing has to pause before the list follows it.
+const TYPING_PAUSE: Duration = Duration::from_millis(300);
 const PER_PAGE: i64 = 50;
 const STATUSES: [&str; 4] = ["", "completed", "voided", "refunded"];
 
@@ -27,6 +31,7 @@ struct State {
     status: usize,
     page: i64,
     ids: Vec<i64>,
+    dates: DateFilter,
     /// The receipt shown on the right.
     shown: Option<i64>,
 }
@@ -38,6 +43,7 @@ struct Env {
     state: Rc<RefCell<State>>,
     printing: Rc<Printing>,
     refunds: Refunds,
+    typing: Rc<slint::Timer>,
 }
 
 #[derive(Clone)]
@@ -57,18 +63,66 @@ impl Env {
         format_money(pos_core::to_cents(amount), &self.symbol())
     }
 
+    /// Searches for what is in the box now, from the first page.
+    fn search(&self, win: &SupervisorWindow) {
+        self.typing.stop();
+        let search = win.global::<TransactionsState>().get_search().to_string();
+        {
+            let mut st = self.state.borrow_mut();
+            st.search = search;
+            st.page = 0;
+        }
+        win.global::<TransactionsState>().set_message("".into());
+        self.list(win);
+    }
+
+    /// The button's words and the calendar as it now stands.
+    fn show_dates(&self, win: &SupervisorWindow) {
+        let s = win.global::<TransactionsState>();
+        let st = self.state.borrow();
+        let month = st.dates.month();
+        s.set_date_label(st.dates.label(Local::now().date_naive()).into());
+        s.set_month_title(format!("{} {}", MONTHS[month.month0() as usize], month.year()).into());
+        let sales = self.ctx.sales.days_with_sales(&month.format("%Y-%m").to_string()).unwrap_or_default();
+        let range = st.dates.range();
+        let days: Vec<CalDay> = st
+            .dates
+            .grid()
+            .into_iter()
+            .map(|d: NaiveDate| {
+                let inside = d.month() == month.month();
+                CalDay {
+                    day: d.day() as i32,
+                    inside,
+                    chosen: range.is_some_and(|(a, z)| a <= d && d <= z),
+                    end: range.is_some_and(|(a, z)| d == a || d == z),
+                    sales: inside && sales.contains(&d.day()),
+                }
+            })
+            .collect();
+        s.set_days(ModelRc::new(VecModel::from(days)));
+    }
+
+    /// The dates changed: back to the first page of what they leave.
+    fn dates_changed(&self, win: &SupervisorWindow) {
+        self.state.borrow_mut().page = 0;
+        win.global::<TransactionsState>().set_message("".into());
+        self.show_dates(win);
+        self.list(win);
+    }
+
     fn list(&self, win: &SupervisorWindow) {
         let s = win.global::<TransactionsState>();
-        let (search, status, page) = {
+        let (search, status, page, (from, to)) = {
             let st = self.state.borrow();
-            (st.search.clone(), st.status, st.page)
+            (st.search.clone(), st.status, st.page, st.dates.bounds())
         };
         // users live in another database: match the names here
         let users = self.ctx.users.list_users().unwrap_or_default();
         let wanted = search.trim().to_lowercase();
         let cashiers: Vec<i64> =
             users.iter().filter(|u| !wanted.is_empty() && u.full_name.to_lowercase().contains(&wanted)).map(|u| u.id).collect();
-        let (count, rows) = match self.ctx.sales.receipt_page(&search, &cashiers, STATUSES[status], page * PER_PAGE, PER_PAGE) {
+        let (count, rows) = match self.ctx.sales.receipt_page(&search, &cashiers, STATUSES[status], (&from, &to), page * PER_PAGE, PER_PAGE) {
             Ok(r) => r,
             Err(e) => return s.set_message(format!("Could not read the receipts: {e}").into()),
         };
@@ -211,6 +265,7 @@ impl Transactions {
     pub fn load(&self, win: &SupervisorWindow) {
         win.global::<TransactionsState>().set_message("".into());
         win.global::<RefundState>().set_box("".into());
+        win.global::<TransactionsState>().set_dates_open(false);
         self.0.list(win);
         self.0.detail(win);
     }
@@ -218,7 +273,7 @@ impl Transactions {
 
 pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>, me: i64) -> Transactions {
     let refunds = Refunds::new(ctx.clone(), printing.clone(), me);
-    let env = Env { weak: win.as_weak(), ctx, state: Default::default(), printing, refunds };
+    let env = Env { weak: win.as_weak(), ctx, state: Default::default(), printing, refunds, typing: Default::default() };
     {
         let r = win.global::<RefundState>();
         let e = env.clone();
@@ -253,6 +308,14 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>, me: i
                 }
             });
         }
+        {
+            let e = env.clone();
+            r.on_set_full(move |full| {
+                if let Some(w) = e.weak.upgrade() {
+                    e.refunds.set_full(&w, full);
+                }
+            });
+        }
         let e = env.clone();
         r.on_close(move || {
             if let Some(w) = e.weak.upgrade() {
@@ -272,17 +335,44 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>, printing: Rc<Printing>, me: i
             });
         }};
     }
-    on!(on_run_search, |e, w| {
-        let search = w.global::<TransactionsState>().get_search().to_string();
-        {
-            let mut st = e.state.borrow_mut();
-            st.search = search;
-            st.page = 0;
+    on!(on_run_search, |e, w| e.search(&w));
+    on!(on_search_typed, |e, _w| {
+        let env = e.clone();
+        e.typing.start(slint::TimerMode::SingleShot, TYPING_PAUSE, move || {
+            if let Some(w) = env.weak.upgrade() {
+                env.search(&w);
+            }
+        });
+    });
+    on!(on_open_dates, |e, w| {
+        e.state.borrow_mut().dates.open(Local::now().date_naive());
+        e.show_dates(&w);
+        w.global::<TransactionsState>().set_dates_open(true);
+    });
+    on!(on_close_dates, |_e, w| w.global::<TransactionsState>().set_dates_open(false));
+    on!(on_quick_range, |e, w, key| {
+        e.state.borrow_mut().dates.choose(&key, Local::now().date_naive());
+        w.global::<TransactionsState>().set_dates_open(false);
+        e.dates_changed(&w);
+    });
+    on!(on_step_month, |e, w, by| {
+        e.state.borrow_mut().dates.step(by);
+        e.show_dates(&w);
+    });
+    on!(on_pick_day, |e, w, i| {
+        let day = e.state.borrow().dates.grid().get(i.max(0) as usize).copied();
+        if let Some(day) = day {
+            // a finished range closes the calendar; one day leaves it open for the second
+            let finished = e.state.borrow_mut().dates.pick(day);
+            if finished {
+                w.global::<TransactionsState>().set_dates_open(false);
+            }
+            e.dates_changed(&w);
         }
-        w.global::<TransactionsState>().set_message("".into());
-        e.list(&w);
     });
     on!(on_set_status, |e, w, i| {
+        // whatever has been typed goes along with the click
+        e.search(&w);
         {
             let mut st = e.state.borrow_mut();
             st.status = (i.max(0) as usize).min(STATUSES.len() - 1);

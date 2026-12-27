@@ -8,6 +8,9 @@ import { AmberButton, Field, OutlineButton } from "widgets.slint";
 export struct TxRow { number: string, cashier: string, date: string, time: string, total: string, status: string }
 export struct TxLine { name: string, qty: string, price: string, total: string, returned: string }
 
+// one square of the calendar: `end` is the first or last day of the chosen range
+export struct CalDay { day: int, inside: bool, chosen: bool, end: bool, sales: bool }
+
 export global TransactionsState {
     in-out property <string> search;
     in property <int> status;          // 0 all, 1 completed, 2 voided, 3 refunded
@@ -26,6 +29,16 @@ export global TransactionsState {
     in property <bool> can-void;
     in property <bool> can-refund;
     in property <string> void-note;
+    in property <string> date-label: "All dates";
+    in property <bool> dates-open;
+    in property <string> month-title;
+    in property <[CalDay]> days;
+    callback search-typed();
+    callback open-dates();
+    callback close-dates();
+    callback quick-range(string);
+    callback step-month(int);
+    callback pick-day(int);
     callback run-search();
     callback set-status(int);
     callback page(int);
@@ -46,31 +59,111 @@ component Cell inherits Text {
     overflow: elide;
 }
 
+// The date button's drop-down: quick ranges beside a calendar; days with sales carry a dot.
+component DatePanel inherits Rectangle {
+    width: 390px;
+    height: 262px;
+    background: white;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+    VerticalLayout {
+        x: 8px;
+        y: 8px;
+        width: 108px;
+        height: self.preferred-height;
+        for q in [{ key: "today", text: "Today" }, { key: "yesterday", text: "Yesterday" }, { key: "week", text: "Last 7 days" }, { key: "month", text: "This month" }, { key: "all", text: "All dates" }] : Rectangle {
+            height: 32px;
+            border-radius: 6px;
+            background: quick.has-hover ? #FBEEDB : transparent;
+            Text { x: 10px; text: q.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+            quick := TouchArea { clicked => { TransactionsState.quick-range(q.key); } }
+        }
+    }
+    Rectangle {
+        x: 130px;
+        y: 8px;
+        width: 252px;
+        height: 30px;
+        background: Theme.dark;
+        border-radius: 6px;
+        Text { text: TransactionsState.month-title; color: white; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        for arrow[i] in ["‹", "›"] : Rectangle {
+            x: i == 0 ? 0px : parent.width - self.width;
+            width: 36px;
+            Text { text: arrow; color: Theme.accent; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { clicked => { TransactionsState.step-month(i == 0 ? -1 : 1); } }
+        }
+    }
+    for name[i] in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] : Text {
+        x: 130px + i * 36px;
+        y: 42px;
+        width: 36px;
+        height: 20px;
+        text: name;
+        color: Theme.muted;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    for d[i] in TransactionsState.days : Rectangle {
+        x: 130px + mod(i, 7) * 36px;
+        y: 64px + floor(i / 7) * 32px;
+        width: 36px;
+        height: 32px;
+        background: d.end ? Theme.accent : d.chosen ? #FBEEDB : day.has-hover ? #FFF4DE : transparent;
+        Text { text: d.day; color: d.inside || d.end ? Theme.text : #B5B3AA; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        if d.sales : Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 7px;
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: d.end ? Theme.dark : Theme.accent;
+        }
+        day := TouchArea { clicked => { TransactionsState.pick-day(i); } }
+    }
+}
+
 export component TransactionsPage inherits Rectangle {
     background: white;
     VerticalLayout {
         padding: 8px;
         spacing: 8px;
-        HorizontalLayout {
-            spacing: 6px;
+        Rectangle {
+            height: 32px;
             Field {
-                height: 32px;
-                horizontal-stretch: 1;
+                width: parent.width;
+                height: parent.height;
                 text <=> TransactionsState.search;
-                placeholder: "Receipt #, cashier or date (YYYY-MM-DD)…";
+                placeholder: "Receipt # or cashier…";
+                edited => { TransactionsState.search-typed(); }
                 accepted => { TransactionsState.run-search(); }
             }
+            if TransactionsState.search != "" : Rectangle {
+                x: parent.width - self.width - 2px;
+                width: 30px;
+                Text { text: "✕"; color: clear.has-hover ? Theme.text : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+                clear := TouchArea { clicked => { TransactionsState.search = ""; TransactionsState.run-search(); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
             for name[i] in ["All", "Completed", "Voided", "Refunded"] : Rectangle {
-                width: 86px;
+                width: 96px;
                 height: 32px;
                 border-radius: 8px;
                 border-width: 1px;
                 border-color: TransactionsState.status == i ? Theme.accent : Theme.border;
                 background: TransactionsState.status == i ? #FBEEDB : white;
-                Text { text: name; color: Theme.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: name; color: Theme.text; font-size: 12px; font-weight: TransactionsState.status == i ? 700 : 400; horizontal-alignment: center; vertical-alignment: center; }
                 TouchArea { clicked => { TransactionsState.set-status(i); } }
             }
-            AmberButton { width: 80px; height: 32px; horizontal-stretch: 0; text: "Search"; clicked => { TransactionsState.run-search(); } }
+            Rectangle { horizontal-stretch: 1; }
+            OutlineButton { width: 190px; height: 32px; horizontal-stretch: 0; text: "📅  " + TransactionsState.date-label + "  ▾"; clicked => { TransactionsState.open-dates(); } }
         }
         if TransactionsState.message != "" : Text { text: TransactionsState.message; color: Theme.accent-dark; font-size: 12px; font-weight: 700; wrap: word-wrap; }
         HorizontalLayout {
@@ -176,6 +269,10 @@ export component TransactionsPage inherits Rectangle {
                 }
             }
         }
+    }
+    if TransactionsState.dates-open : Rectangle {
+        TouchArea { clicked => { TransactionsState.close-dates(); } }
+        DatePanel { x: parent.width - self.width - 8px; y: 82px; }
     }
     if RefundState.box != "" : RefundBox { width: parent.width; height: parent.height; }
 }

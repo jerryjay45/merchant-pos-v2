@@ -34,6 +34,7 @@ mod till;
 mod refunds;
 mod reports;
 mod transactions;
+mod date_filter;
 mod session_report;
 
 slint::include_modules!();
@@ -862,6 +863,75 @@ mod ui_tests {
         assert!(printed.contains("Z-REPORT") && printed.contains("CAKE"), "{printed}");
     }
 
+    fn transactions_filters_live_and_by_date() {
+        use chrono::Datelike;
+        use pos_core::{user_admin::UserAdminRepository, SalesRepository};
+        init_backend();
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: None,
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        let boss = ctx.users.add_user("Boss", "boss", "h", Role::Manager, true).unwrap();
+        let sam = ctx.users.add_user("Sam", "sam", "h", Role::Cashier, true).unwrap();
+        for user in [boss, sam, boss] {
+            let mut sale = empty_sale();
+            sale.user_id = user;
+            ctx.sales.save_sale(&sale, "T01").unwrap();
+        }
+        let me = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx, || {}).unwrap();
+        win.invoke_area_selected("sales".into());
+        win.invoke_page_selected("transactions".into());
+        let s = win.global::<TransactionsState>();
+        let rows = || s.get_rows().row_count();
+
+        // typing: the list waits for a pause, then follows
+        s.set_search("sam".into());
+        s.invoke_search_typed();
+        slint::platform::update_timers_and_animations();
+        assert_eq!(rows(), 3);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        slint::platform::update_timers_and_animations();
+        assert_eq!(rows(), 1);
+        s.set_search("".into());
+        s.invoke_run_search();
+
+        // the date button: today has a dot, and a click on it shows that day
+        assert_eq!(s.get_date_label().to_string(), "All dates");
+        s.invoke_open_dates();
+        assert!(s.get_dates_open());
+        let today = chrono::Local::now().date_naive();
+        let days = s.get_days();
+        assert_eq!(days.row_count(), 42);
+        let at = (0..42).find(|i| days.row_data(*i).is_some_and(|d| d.inside && d.day == today.day() as i32)).unwrap();
+        assert!(days.row_data(at).unwrap().sales);
+        s.invoke_pick_day(at as i32);
+        assert!(s.get_dates_open() && s.get_days().row_data(at).unwrap().end);
+        assert_eq!(rows(), 3);
+        assert_ne!(s.get_date_label().to_string(), "All dates");
+
+        s.invoke_quick_range("yesterday".into());
+        assert!(!s.get_dates_open());
+        assert_eq!(rows(), 0);
+        // the dates and the search work together
+        s.set_search("sam".into());
+        s.invoke_run_search();
+        s.invoke_quick_range("week".into());
+        assert_eq!(rows(), 1);
+        s.invoke_quick_range("all".into());
+        assert_eq!(s.get_date_label().to_string(), "All dates");
+
+        // another month has no dots and is titled
+        s.invoke_open_dates();
+        s.invoke_step_month(-2);
+        assert!(!s.get_days().iter().any(|d| d.sales && d.inside), "{}", s.get_month_title());
+        assert!(s.get_month_title().len() > 4);
+    }
+
     fn transactions_searches_filters_pages_and_reprints() {
         use pos_core::{user_admin::UserAdminRepository, SalesRepository};
         init_backend();
@@ -901,7 +971,6 @@ mod ui_tests {
         };
         assert_eq!(find("sam"), 1);
         assert_eq!(find("0052"), 1);
-        assert_eq!(find("1999-01-01"), 0);
         assert_eq!(find("%"), 0);
         assert_eq!(find(""), 50);
         s.invoke_set_status(2);
@@ -2193,7 +2262,15 @@ mod ui_tests {
         // part refund of the other, paid by the open shift
         s.invoke_pick(1);
         r.invoke_open("refund".into());
-        assert_eq!((r.get_rows().row_count(), r.get_total().to_string()), (1, "Refund total: $100.00".to_string()));
+        assert_eq!((r.get_rows().row_count(), r.get_total().to_string()), (1, "Refund total: $0.00".to_string()));
+        assert_eq!(r.get_rows().row_data(0).unwrap().qty.to_string(), "", "nothing is picked to start with");
+        r.set_reason("x".into());
+        r.invoke_confirm();
+        assert!(r.get_error().contains("at least one"), "{}", r.get_error());
+        r.invoke_set_full(true);
+        assert_eq!((r.get_full(), r.get_total().to_string()), (true, "Refund total: $100.00".to_string()));
+        r.invoke_set_full(false);
+        assert_eq!(r.get_total().to_string(), "Refund total: $0.00");
         r.invoke_qty_edited(0, "9".into());
         r.set_reason("damaged".into());
         r.invoke_confirm();
@@ -2228,6 +2305,7 @@ mod ui_tests {
             let names: Vec<String> = r.get_payers().iter().map(|p| p.to_string()).collect();
             names.iter().position(|p| p.to_lowercase().contains(&name.to_lowercase())).unwrap_or_else(|| panic!("{name} not in {names:?}; {}", r.get_error())) as i32
         };
+        r.invoke_set_full(true);
         r.set_payer_index(payer("Ann"));
         r.invoke_payer_changed();
         assert!(r.get_warning().contains("$0.00"), "{}", r.get_warning());
@@ -2252,6 +2330,7 @@ mod ui_tests {
             ("the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing", the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing),
             ("reports_open_close_count_and_print_a_cashiers_session", reports_open_close_count_and_print_a_cashiers_session),
             ("transactions_searches_filters_pages_and_reprints", transactions_searches_filters_pages_and_reprints),
+            ("transactions_filters_live_and_by_date", transactions_filters_live_and_by_date),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
