@@ -214,6 +214,8 @@ export component TillWindow inherits Window {
             if e.text == Key.F7 { root.quick-key(6); return accept; }
             if e.text == Key.F8 { root.quick-key(7); return accept; }
             if e.text == Key.Escape { root.dismiss(); return accept; }
+            // as in Python: Insert steps through the search modes
+            if e.text == Key.Insert { root.next-mode(); search-box.focus-input(); return accept; }
             // as in Python: Up leaves the search (or the first result) for the Qty box, where
             // the arrows change the number and Enter comes back
             if e.text == Key.DownArrow {
