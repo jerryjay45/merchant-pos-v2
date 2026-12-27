@@ -1,3 +1,5 @@
+// no console window behind the app in Windows release builds
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use std::{
     io::{self, Write},
     path::PathBuf,
