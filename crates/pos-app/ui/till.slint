@@ -2,6 +2,7 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, CheckRow, Field } from "widgets.slint";
+import { PrefsBox } from "till_prefs.slint";
 import { MiscBox, PickLine, PriceBox, RemoveBox } from "till_tools.slint";
 export { PickLine }
 
@@ -106,6 +107,14 @@ export component TillWindow inherits Window {
     callback qty-step(int);
     callback dismiss();
     callback next-mode();
+    in-out property <bool> prefs-open;
+    in property <bool> prefs-locked;
+    in property <bool> prefs-shop-prints;
+    in-out property <int> prefs-after;
+    in-out property <int> prefs-mode;
+    in-out property <int> prefs-receipt;
+    callback open-prefs();
+    callback save-prefs();
     callback pick(int);
     callback quick-key(int);
     callback edit-qty(int);
@@ -194,6 +203,12 @@ export component TillWindow inherits Window {
     keys-scope := FocusScope {
         // capture: the search box would otherwise swallow the arrows
         capture-key-pressed(e) => {
+            // the box swallows everything, so a scan can't add items behind it
+            if root.prefs-open {
+                if e.text == Key.Escape { root.prefs-open = false; }
+                if e.text == Key.Return { root.save-prefs(); }
+                return accept;
+            }
             if root.paying {
                 if e.text == Key.Escape { root.pay-cancel(); return accept; }
                 if e.modifiers.control && (e.text == "p" || e.text == "P") && !root.pay-print-locked { root.pay-print = !root.pay-print; return accept; }
@@ -247,6 +262,10 @@ export component TillWindow inherits Window {
                         alignment: center;
                         padding-left: 10px;
                         Btn { width: 130px; height: 30px; radius: 15px; fill: transparent; line: Theme.accent; text: root.mode; clicked => { root.next-mode(); search-box.focus-input(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn { width: 80px; height: 30px; radius: 15px; fill: transparent; line: Theme.accent; text: "Settings"; clicked => { root.open-prefs(); } }
                     }
                 }
                 Text { text: root.clock; color: #9a9690; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
@@ -583,6 +602,17 @@ export component TillWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.prefs-open : PrefsBox {
+        cashier: root.cashier;
+        locked: root.prefs-locked;
+        shop-prints: root.prefs-shop-prints;
+        after <=> root.prefs-after;
+        mode <=> root.prefs-mode;
+        receipt <=> root.prefs-receipt;
+        save => { root.save-prefs(); }
+        cancel => { root.prefs-open = false; search-box.focus-input(); }
     }
 
     if root.ask != "" : Rectangle {

@@ -657,6 +657,36 @@ mod ui_tests {
             win.set_search(text.into());
             win.invoke_search_enter();
         };
+        // the cashier's own settings: saved under Python's keys and applied at once
+        win.invoke_open_prefs();
+        win.set_prefs_after(1);
+        win.set_prefs_mode(1);
+        win.set_prefs_receipt(2);
+        win.invoke_save_prefs();
+        assert_eq!(win.get_mode().to_string(), "Search: Code");
+        assert_eq!(ctx2.config.get(&format!("cashier.{}.after_add", user.id)).unwrap().as_deref(), Some("return"));
+        win.invoke_next_mode();
+        win.invoke_next_mode();
+        assert_eq!(win.get_mode().to_string(), "Search: Hybrid");
+        scan("111");
+        assert_eq!(win.get_mode().to_string(), "Search: Code", "switches back after an add");
+        win.invoke_checkout();
+        assert!(!win.get_pay_print(), "this cashier starts unticked");
+        win.invoke_pay_cancel();
+        win.invoke_open_prefs();
+        win.set_prefs_after(0);
+        win.set_prefs_receipt(0);
+        win.invoke_save_prefs();
+        // Code → Name → Hybrid
+        win.invoke_next_mode();
+        win.invoke_next_mode();
+        assert_eq!(win.get_mode().to_string(), "Search: Hybrid");
+        win.invoke_clear();
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 0);
+
         scan("111");
         win.set_qty("2".into());
         scan("*111*");

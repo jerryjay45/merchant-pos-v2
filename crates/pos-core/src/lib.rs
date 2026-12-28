@@ -1,6 +1,7 @@
 //! Business logic for Merchant POS. No UI, no database driver in here:
 //! everything the UI needs goes through the types and traits in this crate.
 
+pub mod cashier_prefs;
 pub mod cart;
 pub use cart::{clean_scan, convert_weight, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
 pub mod sale;
