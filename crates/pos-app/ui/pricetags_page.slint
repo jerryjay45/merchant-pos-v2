@@ -30,8 +30,6 @@ export global TagState {
     in-out property <bool> second-tier;
     in-out property <bool> rounded: true;
     in property <string> message;
-    in property <bool> browse;
-    in-out property <string> save-path;
     in property <bool> failed;
     callback searched();
     callback page(int);
@@ -169,8 +167,7 @@ export component PriceTagsPage inherits Rectangle {
                 CheckRow { text: "2nd discount tier"; checked <=> TagState.second-tier; toggled => { TagState.changed(); } }
                 CheckRow { text: "Rounded corners"; checked <=> TagState.rounded; toggled => { TagState.changed(); } }
                 if TagState.has-selection : AmberButton { height: 38px; text: "Save PDF"; clicked => { TagState.save(); } }
-                if TagState.has-selection && !TagState.browse : Field { height: 30px; text <=> TagState.save-path; placeholder: "Another folder, e.g. your USB stick"; }
-                if TagState.has-selection : OutlineButton { height: 32px; text: TagState.browse ? "Save PDF to…" : "Save PDF there"; clicked => { TagState.save-as(); } }
+                if TagState.has-selection : OutlineButton { height: 32px; text: "Save as…"; clicked => { TagState.save-as(); } }
                 if TagState.message != "" : Text { text: TagState.message; color: TagState.failed ? Theme.red : Theme.green; font-size: 12px; font-weight: 700; wrap: word-wrap; }
             }
         }

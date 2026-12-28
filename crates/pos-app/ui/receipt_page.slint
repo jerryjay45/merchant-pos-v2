@@ -58,7 +58,6 @@ export global ReceiptState {
     in-out property <int> logo-kind-index;
     in-out property <int> logo-size-index;
     in-out property <string> logo-path;
-    in property <bool> can-browse;
     in property <string> logo-error;
 
     callback edited();
@@ -77,7 +76,6 @@ export global ReceiptState {
     in-out property <bool> io-hardware: true;
     in-out property <bool> io-name;
     in-out property <bool> io-business;
-    in-out property <string> io-path;
     in property <string> io-message;
     in property <bool> io-failed;
     in-out property <bool> io-confirm;
@@ -227,7 +225,6 @@ export component ReceiptPage inherits Rectangle {
                     CheckRow { text: "Windows printer name (usually leave off)"; checked <=> ReceiptState.io-name; }
                     CheckRow { text: "Business details (name, address, phone, TRN, footer)"; checked <=> ReceiptState.io-business; }
                     Hint { text: "Receipt content settings are always included. Passwords and database settings never are. The ticks apply to Export."; }
-                    if !ReceiptState.can-browse : Field { text <=> ReceiptState.io-path; placeholder: "Full path of the setup file (.json)"; }
                     HorizontalLayout {
                         spacing: 8px;
                         OutlineButton { text: "Export…"; clicked => { ReceiptState.io-export(); } }
@@ -253,7 +250,7 @@ export component ReceiptPage inherits Rectangle {
                         }
                         if !ReceiptState.has-logo : Text { text: "No logo yet"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
                     }
-                    if ReceiptState.can-browse : OutlineButton { text: "Choose picture…"; clicked => { ReceiptState.logo-browse(); } }
+                    OutlineButton { text: "Choose picture…"; clicked => { ReceiptState.logo-browse(); } }
                     HorizontalLayout {
                         spacing: 8px;
                         Field { horizontal-stretch: 1; text <=> ReceiptState.logo-path; placeholder: "Or type a picture's full path"; accepted => { ReceiptState.logo-load(); } }

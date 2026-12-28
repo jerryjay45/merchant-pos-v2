@@ -11,7 +11,7 @@ use pos_core::{
 use pos_print::labels::{default_path, save_pdf, Fonts};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
-use crate::{supervisor::Ctx, SupervisorWindow, TagRow, TagState, TagText};
+use crate::{dialogs, supervisor::Ctx, SupervisorWindow, TagRow, TagState, TagText};
 
 const PER_PAGE: i64 = 50;
 const MOST_COPIES: u32 = 999;
@@ -189,29 +189,6 @@ impl Env {
     }
 }
 
-impl Env {
-    /// The Windows file box, or elsewhere the folder or file typed on the page.
-    #[cfg(windows)]
-    fn chosen_path(&self, _win: &SupervisorWindow) -> Option<PathBuf> {
-        rfd::FileDialog::new().set_title("Save the price tags").set_file_name("price-tags.pdf").add_filter("PDF", &["pdf"]).save_file()
-    }
-
-    #[cfg(not(windows))]
-    fn chosen_path(&self, win: &SupervisorWindow) -> Option<PathBuf> {
-        let typed = win.global::<TagState>().get_save_path();
-        let typed = typed.trim().trim_matches('"');
-        if typed.is_empty() {
-            self.say(win, true, "Type the folder to save into first, for example your USB stick.");
-            return None;
-        }
-        let path = PathBuf::from(typed);
-        if path.is_dir() {
-            return Some(path.join(format!("price-tags_{}.pdf", chrono::Local::now().format("%Y%m%d_%H%M%S"))));
-        }
-        Some(path)
-    }
-}
-
 impl PriceTags {
     /// Opening the page shows what is stored now.
     pub fn load(&self, win: &SupervisorWindow) {
@@ -304,10 +281,11 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>) -> PriceTags {
     });
     on!(on_save, |e, w| e.write(&w, e.usual_path()));
     on!(on_save_as, |e, w| {
-        if let Some(path) = e.chosen_path(&w) {
+        let usual = e.usual_path();
+        let name = usual.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "price-tags.pdf".into());
+        if let Some(path) = dialogs::save_as("Save the price tags", &name, dialogs::PDF, None) {
             e.write(&w, path);
         }
     });
-    s.set_browse(cfg!(windows));
     PriceTags(env)
 }

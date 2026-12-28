@@ -13,9 +13,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 [build-dependencies]
 slint-build = "1.8"
 
-# the native "Choose picture" box for the receipt logo; tills run Windows
+# the system's own Open and "Save as" boxes
 [target.'cfg(windows)'.dependencies]
 rfd = "0.15"
+
+# elsewhere through the desktop's file portal (KDE, GNOME), which needs no GTK to build
+[target.'cfg(not(windows))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

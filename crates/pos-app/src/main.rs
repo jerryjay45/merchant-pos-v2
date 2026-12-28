@@ -38,6 +38,7 @@ mod reports;
 mod transactions;
 mod date_filter;
 mod session_report;
+mod dialogs;
 mod price_tags;
 mod startup;
 
@@ -2058,10 +2059,11 @@ mod ui_tests {
 
         // setup file: export what is on screen, then import it back after a change
         let file = std::env::temp_dir().join(format!("pos-app-setup-{}.json", std::process::id()));
-        s.set_io_path(file.to_string_lossy().as_ref().into());
         s.set_io_business(true);
+        crate::dialogs::answer_with(&file);
         s.invoke_io_export();
         assert!(!s.get_io_failed(), "{}", s.get_io_message());
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(s.get_io_confirm() && s.get_io_summary().contains("Columns:  40  →  42"), "{}", s.get_io_summary());
         assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "nothing before Apply");
@@ -2069,9 +2071,11 @@ mod ui_tests {
         assert!(!s.get_io_confirm() && !s.get_io_failed(), "{}", s.get_io_message());
         assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("42"));
         assert_eq!((s.get_columns().to_string(), s.get_status().to_string()), ("42".to_string(), String::new()));
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(!s.get_io_confirm() && s.get_io_message().contains("nothing to change"), "{}", s.get_io_message());
         std::fs::write(&file, "nonsense").unwrap();
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(s.get_io_failed() && s.get_io_message().starts_with("Nothing was changed"), "{}", s.get_io_message());
         std::fs::remove_file(file).ok();

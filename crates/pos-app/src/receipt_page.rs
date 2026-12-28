@@ -23,7 +23,7 @@ use pos_print::{
 };
 use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 
-use crate::{printing::Printing, supervisor::Ctx, PreviewLine, ReceiptState, SupervisorWindow};
+use crate::{dialogs, printing::Printing, supervisor::Ctx, PreviewLine, ReceiptState, SupervisorWindow};
 
 const KINDS: [SampleKind; 6] = [SampleKind::Sale, SampleKind::Void, SampleKind::Refund, SampleKind::ReportFull, SampleKind::ReportProducts, SampleKind::ReportSummary];
 
@@ -175,7 +175,6 @@ impl Env {
         s.set_width_options(strings(widths.iter().map(String::as_str)));
         let dividers: Vec<String> = DIVIDER_CHOICES.iter().map(|c| c.repeat(12)).collect();
         s.set_divider_options(strings(dividers.iter().map(String::as_str)));
-        s.set_can_browse(cfg!(windows));
         s.set_width_note("".into());
         s.set_cal_open(false);
         s.set_io_confirm(false);
@@ -411,26 +410,13 @@ impl Env {
         s.set_io_message(text.into());
     }
 
-    /// The file to use: the Windows file box, or elsewhere the path typed on the page.
-    #[cfg(windows)]
-    fn setup_file(&self, _win: &SupervisorWindow, save: bool) -> Option<std::path::PathBuf> {
-        let dialog = rfd::FileDialog::new().add_filter("Receipt setup", &["json"]);
+    /// The file to export to or import from.
+    fn setup_file(&self, save: bool) -> Option<std::path::PathBuf> {
         if save {
-            dialog.set_title("Export receipt setup").set_file_name("receipt-setup.json").save_file()
+            dialogs::save_as("Export receipt setup", "receipt-setup.json", dialogs::SETUP, None)
         } else {
-            dialog.set_title("Import receipt setup").pick_file()
+            dialogs::open("Import receipt setup", dialogs::SETUP)
         }
-    }
-
-    #[cfg(not(windows))]
-    fn setup_file(&self, win: &SupervisorWindow, _save: bool) -> Option<std::path::PathBuf> {
-        let typed = win.global::<ReceiptState>().get_io_path();
-        let typed = typed.trim().trim_matches('"');
-        if typed.is_empty() {
-            self.io_say(win, false, "Type the file's full path first.");
-            return None;
-        }
-        Some(typed.into())
     }
 
     /// Exports what is on screen, saved or not (as Python does).
@@ -444,7 +430,7 @@ impl Env {
             Ok(t) => t,
             Err(e) => return self.io_say(win, false, &format!("Could not export: {e}")),
         };
-        let Some(path) = self.setup_file(win, true) else { return };
+        let Some(path) = self.setup_file(true) else { return };
         match std::fs::write(&path, text) {
             Ok(()) => self.io_say(win, true, &format!("✓  Exported to {}", path.display())),
             Err(e) => self.io_say(win, false, &format!("Could not export: {e}")),
@@ -453,7 +439,7 @@ impl Env {
 
     /// Reads a file and shows what it would change; nothing is written yet.
     fn import(&self, win: &SupervisorWindow) {
-        let Some(path) = self.setup_file(win, false) else { return };
+        let Some(path) = self.setup_file(false) else { return };
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => return self.io_say(win, false, &format!("Could not read the file: {e}")),
@@ -550,16 +536,11 @@ impl Env {
         self.show_logo(win);
     }
 
-    #[cfg(windows)]
     fn browse(&self, win: &SupervisorWindow) {
-        if let Some(path) = rfd::FileDialog::new().set_title("Choose the logo").add_filter("Pictures", &["png", "jpg", "jpeg", "bmp"]).pick_file() {
+        if let Some(path) = dialogs::open("Choose the logo", dialogs::PICTURES) {
             self.load_logo(win, &path);
         }
     }
-
-    /// Elsewhere the button is hidden: the path box does the job.
-    #[cfg(not(windows))]
-    fn browse(&self, _win: &SupervisorWindow) {}
 }
 
 /// Connects the page to settings, printers and the print worker.
