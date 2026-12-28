@@ -1,0 +1,52 @@
+// Data > Import (manager): bring stock in from the old system's DBF file.
+import { Theme } from "theme.slint";
+import { AmberButton, CheckRow, OutlineButton } from "widgets.slint";
+
+export global DbfState {
+    in property <string> file;
+    in property <string> report;
+    in property <bool> ready;
+    in property <bool> failed;
+    in-out property <bool> create: true;
+    in-out property <bool> update: true;
+    in-out property <bool> keep-names;
+    in-out property <bool> price: true;
+    in-out property <bool> keep-shelf;
+    in-out property <bool> cost: true;
+    in-out property <bool> gct: true;
+    in-out property <bool> groups: true;
+    in-out property <bool> discounts: true;
+    in-out property <bool> stock;
+    callback choose();
+    callback check();
+    callback run();
+}
+
+export component DbfPage inherits Rectangle {
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            OutlineButton { width: 160px; height: 34px; text: "Choose DBF file…"; clicked => { DbfState.choose(); } }
+            Text { text: DbfState.file; color: Theme.label; font-size: 12px; vertical-alignment: center; }
+        }
+        CheckRow { text: "Add new products"; checked <=> DbfState.create; toggled => { DbfState.check(); } }
+        CheckRow { text: "Update products already here"; checked <=> DbfState.update; toggled => { DbfState.check(); } }
+        CheckRow { text: "Keep the names already here"; checked <=> DbfState.keep-names; toggled => { DbfState.check(); } }
+        CheckRow { text: "Selling price"; checked <=> DbfState.price; toggled => { DbfState.check(); } }
+        CheckRow { text: "Keep the old shelf price (work the price back from the GCT-inclusive one)"; checked <=> DbfState.keep-shelf; toggled => { DbfState.check(); } }
+        CheckRow { text: "Cost"; checked <=> DbfState.cost; toggled => { DbfState.check(); } }
+        CheckRow { text: "GCT"; checked <=> DbfState.gct; toggled => { DbfState.check(); } }
+        CheckRow { text: "Groups (created if missing)"; checked <=> DbfState.groups; toggled => { DbfState.check(); } }
+        CheckRow { text: "Quantity discounts"; checked <=> DbfState.discounts; toggled => { DbfState.check(); } }
+        CheckRow { text: "Stock for new products (when stock tracking is on)"; checked <=> DbfState.stock; toggled => { DbfState.check(); } }
+        if DbfState.report != "" : Text { text: DbfState.report; color: DbfState.failed ? Theme.red : Theme.text; font-size: 13px; wrap: word-wrap; }
+        if DbfState.ready : HorizontalLayout {
+            alignment: start;
+            AmberButton { width: 160px; height: 38px; text: "Import"; clicked => { DbfState.run(); } }
+        }
+    }
+}

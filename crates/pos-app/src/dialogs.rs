@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 /// (what the files are called, their extensions)
 pub type Kind = (&'static str, &'static [&'static str]);
 
+pub const DBF: Kind = ("Stock file", &["dbf", "DBF"]);
 pub const PDF: Kind = ("PDF", &["pdf"]);
 pub const BACKUP: Kind = ("Merchant POS backup", &["zip"]);
 pub const SETUP: Kind = ("Receipt setup", &["json"]);

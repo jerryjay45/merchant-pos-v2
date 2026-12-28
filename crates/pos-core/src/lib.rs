@@ -3,6 +3,7 @@
 
 pub mod cashier_prefs;
 pub mod cart;
+pub mod dbf;
 pub use cart::{clean_scan, convert_weight, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
 pub mod sale;
 pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};

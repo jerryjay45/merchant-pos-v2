@@ -39,6 +39,7 @@ mod transactions;
 mod date_filter;
 mod session_report;
 mod backup_page;
+mod dbf_page;
 mod dialogs;
 mod price_tags;
 mod startup;
