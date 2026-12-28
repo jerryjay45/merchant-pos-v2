@@ -9,6 +9,7 @@ pub mod job;
 pub mod labels;
 pub mod logo;
 pub mod manager;
+pub mod pages;
 pub mod queues;
 pub mod service;
 pub mod transport;

@@ -8,6 +8,7 @@ use pos_core::{
     labels::{discount_tiers, draw_label, Font, LabelOptions, LabelProduct, Measure, Op, Paper},
     ConfigRepository, ProductRepository, SellItem, TillRepository,
 };
+use pos_print::pages::print_labels;
 use pos_print::labels::{default_path, save_pdf, Fonts};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
@@ -181,6 +182,27 @@ impl Env {
         }
     }
 
+    fn queues(&self, win: &SupervisorWindow) {
+        let names: Vec<SharedString> = self.ctx.printers.queues().into_iter().map(|q| q.name.into()).collect();
+        win.global::<TagState>().set_queues(ModelRc::new(VecModel::from(names)));
+    }
+
+    fn print(&self, win: &SupervisorWindow) {
+        let s = win.global::<TagState>();
+        let printer = s.get_printer().trim().to_string();
+        let result = self.job().and_then(|job| {
+            let columns = s.get_columns().max(0) as usize + 1;
+            print_labels(&printer, &job, Self::paper(&s), columns, Self::options(&s), &self.symbol())
+        });
+        match result {
+            Ok(sheets) => {
+                let _ = self.ctx.config.set("price_tag_printer", &printer);
+                self.say(win, false, &format!("Sent {sheets} sheet(s) to the printer."));
+            }
+            Err(e) => self.say(win, true, &format!("Not printed: {e}")),
+        }
+    }
+
     /// `labels/<date>/labels_<time>.pdf` beside the data folder.
     fn usual_path(&self) -> PathBuf {
         let home = self.ctx.receipts.as_ref().and_then(|r| r.parent()).map(PathBuf::from).unwrap_or_default();
@@ -195,6 +217,9 @@ impl PriceTags {
         self.0.say(win, false, "");
         self.0.list(win);
         self.0.preview(win);
+        let chosen = self.0.ctx.config.get("price_tag_printer").ok().flatten().unwrap_or_default();
+        win.global::<TagState>().set_printer(chosen.into());
+        self.0.queues(win);
     }
 }
 
@@ -215,6 +240,8 @@ pub fn wire(win: &SupervisorWindow, ctx: Arc<Ctx>) -> PriceTags {
             });
         }};
     }
+    on!(on_print, |e, w| e.print(&w));
+    on!(on_refresh_printers, |e, w| e.queues(&w));
     on!(on_searched, |e, w| {
         e.state.borrow_mut().page = 0;
         e.list(&w);

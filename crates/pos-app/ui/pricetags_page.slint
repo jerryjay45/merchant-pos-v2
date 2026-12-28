@@ -4,6 +4,7 @@ import "../../pos-print/fonts/LiberationSans-Bold.ttf";
 import "../../pos-print/fonts/LiberationMono-Regular.ttf";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { QueueField } from "printer_setup_page.slint";
 import { AmberButton, CheckRow, Field, OutlineButton, Select } from "widgets.slint";
 
 export struct TagRow { name: string, price: string, discount: string, copies: string, ticked: bool }
@@ -41,6 +42,10 @@ export global TagState {
     callback changed();
     callback save();
     callback save-as();
+    in-out property <string> printer;
+    in property <[string]> queues;
+    callback print();
+    callback refresh-printers();
 }
 
 component Cell inherits Text {
@@ -166,7 +171,10 @@ export component PriceTagsPage inherits Rectangle {
                 CheckRow { text: "Barcode (digits)"; checked <=> TagState.show-barcode; toggled => { TagState.changed(); } }
                 CheckRow { text: "2nd discount tier"; checked <=> TagState.second-tier; toggled => { TagState.changed(); } }
                 CheckRow { text: "Rounded corners"; checked <=> TagState.rounded; toggled => { TagState.changed(); } }
-                if TagState.has-selection : AmberButton { height: 38px; text: "Save PDF"; clicked => { TagState.save(); } }
+                Text { text: "Printer (blank = default)"; color: Theme.label; font-size: 11px; font-weight: 700; }
+                QueueField { text <=> TagState.printer; queues: TagState.queues; placeholder: "Default printer"; refresh => { TagState.refresh-printers(); } }
+                if TagState.has-selection : AmberButton { height: 38px; text: "Print"; clicked => { TagState.print(); } }
+                if TagState.has-selection : OutlineButton { height: 32px; text: "Save PDF"; clicked => { TagState.save(); } }
                 if TagState.has-selection : OutlineButton { height: 32px; text: "Save as…"; clicked => { TagState.save-as(); } }
                 if TagState.message != "" : Text { text: TagState.message; color: TagState.failed ? Theme.red : Theme.green; font-size: 12px; font-weight: 700; wrap: word-wrap; }
             }
