@@ -38,6 +38,7 @@ mod reports;
 mod transactions;
 mod date_filter;
 mod session_report;
+mod backup_page;
 mod dialogs;
 mod price_tags;
 mod startup;
@@ -237,6 +238,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    // a restore asked for last time is swapped in before anything holds the databases
+    let restored = dir.parent().and_then(|home| {
+        pos_db::backup::Backups::new(home).apply_pending(|data| startup::open_databases(data).map(drop).map_err(|e| e.to_string()))
+    });
     let startup::Databases { users, config, products, sales } = startup::open_databases(dir)?;
     let receipts = dir.parent().map(|d| d.join("receipts"));
     let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
@@ -333,6 +338,12 @@ fn run(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         });
     });
 
+    match restored {
+        Some(Ok(_)) => win.set_error_text("\u{2713} The backup has been restored.".into()),
+        Some(Err(e)) => win.set_error_text(e.into()),
+        None => {}
+    }
+    let _daily = backup_page::schedule(dir.parent().map(pos_db::backup::Backups::new));
     win.run()?;
     Ok(())
 }
@@ -376,7 +387,9 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
     }
     let login = win.as_weak();
     let present_ctx = ctx.clone();
+    let present_backup = backup_page::backups(&ctx);
     match supervisor::open(&user, ctx, move || {
+        backup_page::automatic(&present_backup, "logout");
         // Show the login window first so the event loop never sees zero open windows.
         if let Some(l) = login.upgrade() {
             let _ = l.show();
@@ -2370,10 +2383,93 @@ mod ui_tests {
         r.invoke_close();
     }
 
+    fn the_backup_page_saves_folders_backs_up_and_restores() {
+        use crate::BackupState;
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository};
+        use slint::{ComponentHandle, Model};
+        let home = std::env::temp_dir().join(format!("pos-app-backup-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let ctx = Arc::new(supervisor::Ctx {
+            sales: Arc::new(pos_db::SalesDb::open(data.join("checkout.db")).unwrap()),
+            products: Arc::new(ProductsDb::open(data.join("products.db")).unwrap()),
+            users: Arc::new(UsersDb::open(data.join("users.db")).unwrap()),
+            config: Arc::new(ConfigDb::open(data.join("config.db")).unwrap()),
+            receipts: Some(home.join("receipts")),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        let boss = ctx.users.add_user("Boss", "boss", "x", Role::Manager, true).unwrap();
+        ctx.config.set("shop_note", "before").unwrap();
+        let store = pos_db::backup::Backups::new(&home);
+        // never the real Documents folder
+        store.save_settings(&pos_db::backup::Settings { destinations: Vec::new(), ..Default::default() }).unwrap();
+
+        let user = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        assert!(win.get_backup_warning().contains("No backup"), "shown on whatever page: {}", win.get_backup_warning());
+        win.invoke_area_selected("data".into());
+        win.invoke_page_selected("backup".into());
+        pump();
+        let s = win.global::<BackupState>();
+        assert!(s.get_manager() && s.get_status_level() == 2);
+        s.invoke_save();
+        assert!(s.get_message().contains("at least one folder"), "{}", s.get_message());
+        crate::dialogs::answer_with(home.join("usb"));
+        s.invoke_add_folder();
+        assert_eq!(s.get_folders().row_count(), 1);
+        assert!(s.get_folders().row_data(0).unwrap().ok);
+        s.set_keep_daily("0".into());
+        s.invoke_save();
+        assert!(!s.get_message_ok(), "{}", s.get_message());
+        s.set_keep_daily("7".into());
+        s.invoke_save();
+        assert!(s.get_message_ok(), "{}", s.get_message());
+        assert_eq!(store.settings().keep_daily, 7);
+
+        // the backup runs on its own thread and reports back
+        s.invoke_backup_now();
+        for _ in 0..100 {
+            pump();
+            if !s.get_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!s.get_busy() && s.get_message().contains("Backup complete"), "{}", s.get_message());
+        assert_eq!((s.get_history().row_count(), s.get_status_level(), win.get_backup_warning().to_string()), (1, 1, String::new()), "one copy is amber, no banner");
+        let file = std::fs::read_dir(home.join("usb")).unwrap().next().unwrap().unwrap().path();
+
+        crate::dialogs::answer_with(&file);
+        s.invoke_check();
+        assert!(s.get_message().contains("sound") && s.get_message().contains("1 users"), "{}", s.get_message());
+
+        ctx.config.set("shop_note", "after").unwrap();
+        crate::dialogs::answer_with(&file);
+        s.invoke_restore();
+        assert!(s.get_confirm().contains("replaced"), "{} {}", s.get_confirm(), s.get_message());
+        s.invoke_restore_cancelled();
+        assert!(!store.restore_waiting());
+        crate::dialogs::answer_with(&file);
+        s.invoke_restore();
+        s.invoke_restore_confirmed();
+        assert!(s.get_restored().contains("open it again"), "{}", s.get_message());
+        assert!(store.restore_waiting());
+
+        // "the next start"
+        drop((win, ctx));
+        pump();
+        store.apply_pending(|d| crate::startup::open_databases(d).map(drop).map_err(|e| e.to_string())).unwrap().unwrap();
+        let config = ConfigDb::open(data.join("config.db")).unwrap();
+        assert_eq!(config.get("shop_note").unwrap().as_deref(), Some("before"));
+        std::fs::remove_dir_all(home).ok();
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("the_backup_page_saves_folders_backs_up_and_restores", the_backup_page_saves_folders_backs_up_and_restores),
             ("a_sale_can_be_voided_or_refunded_from_transactions", a_sale_can_be_voided_or_refunded_from_transactions),
             ("a_shift_from_float_check_to_confirmed_count", a_shift_from_float_check_to_confirmed_count),
             ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),

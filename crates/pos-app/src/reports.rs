@@ -332,6 +332,7 @@ impl Env {
                 if !self.ctx.users.close_shift(id, total, self.user_id).map_err(text)? {
                     return Err("This session was already closed.".into());
                 }
+                crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
                 Ok(Some(id))
             }
             "cash" => {
@@ -341,6 +342,7 @@ impl Env {
                     self.ctx.users.set_float(id, cents, self.user_id).map_err(text)?;
                 } else {
                     self.ctx.users.set_count(id, cents, self.user_id).map_err(text)?;
+                    crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
                 }
                 Ok(Some(id))
             }

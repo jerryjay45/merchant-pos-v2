@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub type Kind = (&'static str, &'static [&'static str]);
 
 pub const PDF: Kind = ("PDF", &["pdf"]);
+pub const BACKUP: Kind = ("Merchant POS backup", &["zip"]);
 pub const SETUP: Kind = ("Receipt setup", &["json"]);
 pub const PICTURES: Kind = ("Pictures", &["png", "jpg", "jpeg", "bmp"]);
 
@@ -28,6 +29,11 @@ pub fn save_as(title: &str, name: &str, kind: Kind, folder: Option<&Path>) -> Op
 }
 
 #[cfg(not(test))]
+pub fn folder(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+#[cfg(not(test))]
 pub fn open(title: &str, kind: Kind) -> Option<PathBuf> {
     dialog(title, kind, None).pick_file()
 }
@@ -43,6 +49,11 @@ pub fn answer_with(path: impl Into<PathBuf>) {
 
 #[cfg(test)]
 pub fn save_as(_title: &str, _name: &str, _kind: Kind, _folder: Option<&Path>) -> Option<PathBuf> {
+    ANSWER.with(|a| a.borrow_mut().take())
+}
+
+#[cfg(test)]
+pub fn folder(_title: &str) -> Option<PathBuf> {
     ANSWER.with(|a| a.borrow_mut().take())
 }
 

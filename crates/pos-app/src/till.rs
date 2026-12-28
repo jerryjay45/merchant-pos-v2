@@ -324,6 +324,7 @@ impl Env {
         if !self.ctx.users.close_shift(session, total, by.id).map_err(text)? {
             return Err("This shift was already closed.".into());
         }
+        crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
         let float = self.ctx.users.shift_state(session).map_err(text)?.float;
         match (float, count_by) {
             (Some(_), CountBy::Cashier) => {
@@ -358,6 +359,8 @@ impl Env {
     /// Saves the count of record and says how it came out.
     fn record_count(&self, win: &TillWindow, session: i64, counted: i64, by: i64) -> Result<(), String> {
         self.ctx.users.set_count(session, counted, by).map_err(|e| e.to_string())?;
+        // the day's money is final now
+        crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
         let expected = self.expected(session)?;
         let difference = match counted - expected {
             0 => "The drawer balances.".to_string(),

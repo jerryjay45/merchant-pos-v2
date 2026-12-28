@@ -10,6 +10,7 @@ mod item_groups;
 mod products;
 mod stock;
 mod till;
+pub mod backup;
 pub mod refunds;
 pub mod report;
 mod sales;

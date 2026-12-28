@@ -10,6 +10,7 @@ import { StockSettingsPage } from "stock_settings_page.slint";
 import { UsersPage, UserDialog, UsersState } from "users_page.slint";
 import { ReportsPage, ReportsState } from "reports_page.slint";
 import { PriceTagsPage, TagState } from "pricetags_page.slint";
+import { BackupPage } from "backup_page.slint";
 import { TransactionsPage, TransactionsState } from "transactions_page.slint";
 import { PrinterSetupPage } from "printer_setup_page.slint";
 import { ReceiptPage } from "receipt_page.slint";
@@ -591,6 +592,8 @@ export component SupervisorWindow inherits Window {
     callback prev-page();
     callback next-page();
 
+    in property <string> backup-warning;
+
     VerticalLayout {
         // top bar
         Rectangle {
@@ -614,6 +617,13 @@ export component SupervisorWindow inherits Window {
                     logout-touch := TouchArea { clicked => { root.logout(); } }
                 }
             }
+        }
+
+        // backups stale or failing: seen on every page
+        if root.backup-warning != "" : Rectangle {
+            height: 26px;
+            background: #B03030;
+            Text { text: "⚠  " + root.backup-warning + "   See Data → Backup."; color: white; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-alignment: center; overflow: elide; width: parent.width - 24px; }
         }
 
         // areas
@@ -851,6 +861,10 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
+            if root.current-page == "backup" && root.page-built : BackupPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.current-page == "pricetags" && root.page-built : PriceTagsPage {
                 width: parent.width;
                 height: parent.height;
@@ -879,7 +893,7 @@ export component SupervisorWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if !(root.page-built && (root.current-page == "reports" || root.current-page == "pricetags" || root.current-page == "transactions" || root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
+            if !(root.page-built && (root.current-page == "reports" || root.current-page == "pricetags" || root.current-page == "backup" || root.current-page == "transactions" || root.current-page == "products" || root.current-page == "groups" || root.current-page == "stock" || root.current-page == "quickkeys" || root.current-page == "itemgroups" || root.current-page == "stocksettings" || root.current-page == "printersetup" || root.current-page == "receipt" || root.current-page == "pickup" || root.current-page == "users" || root.current-page == "business" || root.current-page == "tax" || root.current-page == "checkout" || root.current-page == "cashdrawer" || root.current-page == "permissions")) : Rectangle {
                 width: parent.width;
                 height: parent.height;
                 background: Theme.warm-white;

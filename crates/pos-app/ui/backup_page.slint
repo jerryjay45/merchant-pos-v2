@@ -1,0 +1,192 @@
+// Data > Backup (ui/manager/backup_tab.py). Managers choose folders, the schedule and restore;
+// supervisors can back up now, test a folder and read the history.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { CheckRow, Field, AmberButton, OutlineButton } from "widgets.slint";
+
+export struct BackupFolder { label: string, path: string, enabled: bool, note: string, ok: bool }
+/// `tone`: 0 good, 1 partial, 2 failed, 3 skipped
+export struct BackupLine { when: string, kind: string, result: string, size: string, where_: string, tone: int }
+
+export global BackupState {
+    in property <bool> manager;
+    in property <bool> busy;
+    in property <string> status;
+    /// 0 green, 1 amber, 2 red
+    in property <int> status-level;
+    in property <[BackupFolder]> folders;
+    in-out property <int> selected: -1;
+    in-out property <bool> daily;
+    in-out property <string> daily-time;
+    in-out property <bool> on-logout;
+    in-out property <bool> on-shift;
+    in-out property <bool> include-files;
+    in-out property <string> keep-daily;
+    in-out property <string> keep-weekly;
+    in-out property <string> keep-special;
+    in property <[BackupLine]> history;
+    in property <string> message;
+    in property <bool> message-ok;
+    /// the restore question; "" = closed
+    in property <string> confirm;
+    /// set after a restore: the program must close
+    in property <string> restored;
+
+    callback backup-now();
+    callback add-folder();
+    callback remove-folder();
+    callback test-folder();
+    callback toggle-folder(int);
+    callback save();
+    callback check();
+    callback restore();
+    callback restore-confirmed();
+    callback restore-cancelled();
+    callback close-program();
+    /// a backup on the other thread is done
+    callback finished(string, bool);
+}
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.accent-dark;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+component Cell inherits Text {
+    color: Theme.text;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Number inherits Field {
+    width: 60px;
+    horizontal-stretch: 0;
+}
+
+export component BackupPage inherits Rectangle {
+    background: Theme.warm-white;
+
+    ScrollView {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            alignment: start;
+
+            Text { text: BackupState.status; font-size: 15px; font-weight: 800; color: BackupState.status-level == 0 ? Theme.green : BackupState.status-level == 1 ? #8a5510 : #B03030; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                AmberButton { width: 160px; text: BackupState.busy ? "Backing up…" : "Back up now"; clicked => { if !BackupState.busy { BackupState.backup-now(); } } }
+                OutlineButton { width: 160px; text: "Check a backup…"; clicked => { BackupState.check(); } }
+                if BackupState.manager : OutlineButton { width: 200px; text: "Restore from a backup…"; active: !BackupState.busy; clicked => { BackupState.restore(); } }
+            }
+            if BackupState.message != "" : Text { text: BackupState.message; font-size: 12px; font-weight: 700; color: BackupState.message-ok ? Theme.green : #B03030; wrap: word-wrap; }
+
+            Heading { text: "WHERE TO SAVE BACKUPS"; }
+            Hint { text: "Each backup is copied to every ticked folder. Use a USB drive, another computer on the shop network, or both, so one failure can't take your data and your backups together."; }
+            for f[i] in BackupState.folders : Rectangle {
+                height: 34px;
+                background: i == BackupState.selected ? #FDF2DC : white;
+                border-width: 1px;
+                border-color: Theme.border-light;
+                TouchArea { clicked => { BackupState.selected = i; } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    OutlineButton {
+                        width: 56px;
+                        text: f.enabled ? "✓ On" : "Off";
+                        active: BackupState.manager;
+                        clicked => { BackupState.toggle-folder(i); }
+                    }
+                    Cell { text: f.label; width: 140px; font-weight: 700; }
+                    Cell { text: f.path; horizontal-stretch: 1; min-width: 0px; }
+                    Cell { text: f.note; color: f.ok ? Theme.green : #B03030; width: 260px; horizontal-alignment: right; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if BackupState.manager : OutlineButton { width: 130px; text: "Add folder…"; clicked => { BackupState.add-folder(); } }
+                OutlineButton { width: 80px; text: "Test"; clicked => { BackupState.test-folder(); } }
+                if BackupState.manager : OutlineButton { width: 100px; text: "Remove"; clicked => { BackupState.remove-folder(); } }
+            }
+
+            if BackupState.manager : VerticalLayout {
+                spacing: 8px;
+                Heading { text: "AUTOMATIC BACKUPS"; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    CheckRow { width: 180px; text: "Back up every day at"; checked <=> BackupState.daily; }
+                    Number { width: 80px; text <=> BackupState.daily-time; placeholder: "21:00"; }
+                    Hint { vertical-alignment: center; text: "24-hour time. If the computer was off then, it runs at the next start."; }
+                }
+                CheckRow { text: "When a shift is closed"; checked <=> BackupState.on-shift; }
+                CheckRow { text: "When a manager or supervisor logs out"; checked <=> BackupState.on-logout; }
+                CheckRow { text: "Include receipts and price-tag labels"; checked <=> BackupState.include-files; }
+                Hint { text: "Automatic backups are skipped when nothing has changed since the last one."; }
+                Heading { text: "HOW MANY TO KEEP"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Cell { text: "Latest"; }
+                    Number { text <=> BackupState.keep-daily; }
+                    Cell { text: "days, then one a week for"; }
+                    Number { text <=> BackupState.keep-weekly; }
+                    Cell { text: "weeks.  Before-restore / before-import copies: the last"; }
+                    Number { text <=> BackupState.keep-special; }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    AmberButton { width: 200px; text: "Save backup settings"; clicked => { BackupState.save(); } }
+                }
+            }
+
+            Heading { text: "HISTORY"; }
+            if BackupState.history.length == 0 : Hint { text: "Nothing yet."; }
+            for h in BackupState.history : HorizontalLayout {
+                height: 22px;
+                spacing: 10px;
+                Cell { text: h.when; width: 170px; }
+                Cell { text: h.kind; width: 110px; }
+                Cell { text: h.result; width: 150px; font-weight: 700; color: h.tone == 0 ? Theme.green : h.tone == 1 ? #8a5510 : h.tone == 2 ? #B03030 : Theme.muted; }
+                Cell { text: h.size; width: 80px; horizontal-alignment: right; }
+                Cell { text: h.where_; horizontal-stretch: 1; min-width: 0px; }
+            }
+        }
+    }
+
+    if BackupState.confirm != "" || BackupState.restored != "" : Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: min(520px, parent.width - 24px);
+            height: box.preferred-height;
+            background: white;
+            border-radius: 12px;
+            box := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: BackupState.restored != "" ? "Restore is ready" : "Restore this backup?"; font-size: 16px; font-weight: 800; color: Theme.text; }
+                Text { text: BackupState.restored != "" ? BackupState.restored : BackupState.confirm; font-size: 12px; color: Theme.label; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    if BackupState.restored == "" : OutlineButton { text: "Cancel"; clicked => { BackupState.restore-cancelled(); } }
+                    if BackupState.restored == "" : AmberButton { text: "Replace my data"; clicked => { BackupState.restore-confirmed(); } }
+                    if BackupState.restored != "" : AmberButton { text: "Close the program"; clicked => { BackupState.close-program(); } }
+                }
+            }
+        }
+    }
+}
