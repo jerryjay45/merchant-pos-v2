@@ -15,6 +15,7 @@ mod till;
 pub mod backup;
 pub mod refunds;
 pub mod report;
+mod uid;
 mod sales;
 pub use sales::SalesDb;
 pub use products::ProductsDb;
@@ -138,6 +139,7 @@ impl UsersDb {
                 conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
             }
         }
+        crate::uid::unique_ids(&conn, "sessions").map_err(storage)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

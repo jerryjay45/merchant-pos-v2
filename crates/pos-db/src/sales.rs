@@ -93,6 +93,9 @@ impl SalesDb {
                 conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"), []).map_err(storage)?;
             }
         }
+        for table in ["receipts", "refunds"] {
+            crate::uid::unique_ids(&conn, table).map_err(storage)?;
+        }
         let product_required = conn
             .query_row("SELECT \"notnull\" FROM pragma_table_info('receipt_items') WHERE name = 'product_id'", [], |r| r.get::<_, bool>(0))
             .map_err(storage)?;
