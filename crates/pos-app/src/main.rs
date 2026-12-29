@@ -1,3 +1,5 @@
+// no console window behind the app in Windows release builds
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use std::{
     io::{self, Write},
     path::PathBuf,
@@ -13,7 +15,7 @@ use pos_core::{
     AuthError, AuthService, BusinessInfo, ConfigRepository, Role, SetupData, SetupError, User,
     UserRepository,
 };
-use pos_db::{ConfigDb, ProductsDb, UsersDb};
+use pos_db::{ConfigDb, UsersDb};
 use slint::ComponentHandle;
 
 mod groups;
@@ -36,6 +38,11 @@ mod reports;
 mod transactions;
 mod date_filter;
 mod session_report;
+mod backup_page;
+mod dbf_page;
+mod dialogs;
+mod price_tags;
+mod startup;
 
 slint::include_modules!();
 
@@ -223,11 +230,20 @@ fn run_wizard(users: Arc<UsersDb>, config: Arc<ConfigDb>) -> Result<bool, slint:
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = data_dir();
-    std::fs::create_dir_all(&dir)?;
-    let users = Arc::new(UsersDb::open(dir.join("users.db"))?);
-    let config = Arc::new(ConfigDb::open(dir.join("config.db"))?);
-    let products = Arc::new(ProductsDb::open(dir.join("products.db"))?);
-    let sales = Arc::new(pos_db::SalesDb::open(dir.join("checkout.db"))?);
+    // without this a release build on Windows would just vanish
+    let failed = run(&dir);
+    if let Err(e) = &failed {
+        startup::report(&dir, &e.to_string());
+    }
+    failed
+}
+
+fn run(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    // a restore asked for last time is swapped in before anything holds the databases
+    let restored = dir.parent().and_then(|home| {
+        pos_db::backup::Backups::new(home).apply_pending(|data| startup::open_databases(data).map(drop).map_err(|e| e.to_string()))
+    });
+    let startup::Databases { users, config, products, sales } = startup::open_databases(dir)?;
     let receipts = dir.parent().map(|d| d.join("receipts"));
     let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
@@ -323,6 +339,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     });
 
+    match restored {
+        Some(Ok(_)) => win.set_error_text("\u{2713} The backup has been restored.".into()),
+        Some(Err(e)) => win.set_error_text(e.into()),
+        None => {}
+    }
+    let _daily = backup_page::schedule(dir.parent().map(pos_db::backup::Backups::new));
     win.run()?;
     Ok(())
 }
@@ -366,7 +388,9 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
     }
     let login = win.as_weak();
     let present_ctx = ctx.clone();
+    let present_backup = backup_page::backups(&ctx);
     match supervisor::open(&user, ctx, move || {
+        backup_page::automatic(&present_backup, "logout");
         // Show the login window first so the event loop never sees zero open windows.
         if let Some(l) = login.upgrade() {
             let _ = l.show();
@@ -394,6 +418,7 @@ fn on_signed_in(win: &LoginWindow, user: User, ctx: Arc<supervisor::Ctx>) {
 mod ui_tests {
     use crate::ReportsState;
     use crate::TransactionsState;
+    use crate::TagState;
     use slint::ComponentHandle as _;
     use std::sync::Arc;
 
@@ -633,6 +658,36 @@ mod ui_tests {
             win.set_search(text.into());
             win.invoke_search_enter();
         };
+        // the cashier's own settings: saved under Python's keys and applied at once
+        win.invoke_open_prefs();
+        win.set_prefs_after(1);
+        win.set_prefs_mode(1);
+        win.set_prefs_receipt(2);
+        win.invoke_save_prefs();
+        assert_eq!(win.get_mode().to_string(), "Search: Code");
+        assert_eq!(ctx2.config.get(&format!("cashier.{}.after_add", user.id)).unwrap().as_deref(), Some("return"));
+        win.invoke_next_mode();
+        win.invoke_next_mode();
+        assert_eq!(win.get_mode().to_string(), "Search: Hybrid");
+        scan("111");
+        assert_eq!(win.get_mode().to_string(), "Search: Code", "switches back after an add");
+        win.invoke_checkout();
+        assert!(!win.get_pay_print(), "this cashier starts unticked");
+        win.invoke_pay_cancel();
+        win.invoke_open_prefs();
+        win.set_prefs_after(0);
+        win.set_prefs_receipt(0);
+        win.invoke_save_prefs();
+        // Code → Name → Hybrid
+        win.invoke_next_mode();
+        win.invoke_next_mode();
+        assert_eq!(win.get_mode().to_string(), "Search: Hybrid");
+        win.invoke_clear();
+        win.set_ask_user("BOSS".into());
+        win.set_ask_value("SECRET".into());
+        win.invoke_ask_ok();
+        assert_eq!(win.get_lines().row_count(), 0);
+
         scan("111");
         win.set_qty("2".into());
         scan("*111*");
@@ -989,6 +1044,46 @@ mod ui_tests {
         }
         let printed = String::from_utf8_lossy(&paper.mock.jobs()[0].1).into_owned();
         assert!(printed.contains("T01-0052") && printed.contains("ITEM 51"), "{printed}");
+    }
+
+    fn price_tags_are_picked_previewed_and_saved_as_a_pdf() {
+        init_backend();
+        let home = std::env::temp_dir().join(format!("mpos-tags-{}", std::process::id()));
+        let ctx = Arc::new(supervisor::Ctx {
+            config: Arc::new(ConfigDb::open_in_memory().unwrap()),
+            products: Arc::new(ProductsDb::open_in_memory().unwrap()),
+            users: Arc::new(UsersDb::open_in_memory().unwrap()),
+            sales: Arc::new(pos_db::SalesDb::open_in_memory().unwrap()),
+            receipts: Some(home.join("receipts")),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        ctx.products.save(None, &pw("111", "COLA", 100, 300), None, 0.1).unwrap();
+        ctx.products.save(None, &pw("222", "JUICE", 100, 500), None, 0.1).unwrap();
+        let me = User { id: 1, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&me, ctx, || {}).unwrap();
+        win.invoke_area_selected("inventory".into());
+        win.invoke_page_selected("pricetags".into());
+        let s = win.global::<TagState>();
+        assert_eq!(s.get_rows().row_count(), 2);
+        assert!(!s.get_has_selection());
+        s.set_search("jui".into());
+        s.invoke_searched();
+        assert_eq!(s.get_rows().row_count(), 1);
+        s.invoke_toggle(0);
+        s.invoke_look(0);
+        assert!(s.get_preview().iter().any(|t| t.text == "JUICE"));
+        s.invoke_copies_edited(0, "30".into());
+        s.set_search("".into());
+        s.invoke_searched();
+        s.invoke_toggle(0);
+        assert_eq!(s.get_selected().to_string(), "2 selected  (31 labels)", "a tick survives searching");
+        s.invoke_save();
+        assert!(!s.get_failed(), "{}", s.get_message());
+        assert!(s.get_message().starts_with("Saved 2 sheet(s)"), "{}", s.get_message());
+        let day = std::fs::read_dir(home.join("labels")).unwrap().next().unwrap().unwrap().path();
+        let pdf = std::fs::read_dir(day).unwrap().next().unwrap().unwrap().path();
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     fn a_regular_item_can_add_its_case() {
@@ -2008,10 +2103,11 @@ mod ui_tests {
 
         // setup file: export what is on screen, then import it back after a change
         let file = std::env::temp_dir().join(format!("pos-app-setup-{}.json", std::process::id()));
-        s.set_io_path(file.to_string_lossy().as_ref().into());
         s.set_io_business(true);
+        crate::dialogs::answer_with(&file);
         s.invoke_io_export();
         assert!(!s.get_io_failed(), "{}", s.get_io_message());
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(s.get_io_confirm() && s.get_io_summary().contains("Columns:  40  →  42"), "{}", s.get_io_summary());
         assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("40"), "nothing before Apply");
@@ -2019,9 +2115,11 @@ mod ui_tests {
         assert!(!s.get_io_confirm() && !s.get_io_failed(), "{}", s.get_io_message());
         assert_eq!(ctx.config.get("receipt_columns").unwrap().as_deref(), Some("42"));
         assert_eq!((s.get_columns().to_string(), s.get_status().to_string()), ("42".to_string(), String::new()));
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(!s.get_io_confirm() && s.get_io_message().contains("nothing to change"), "{}", s.get_io_message());
         std::fs::write(&file, "nonsense").unwrap();
+        crate::dialogs::answer_with(&file);
         s.invoke_io_import();
         assert!(s.get_io_failed() && s.get_io_message().starts_with("Nothing was changed"), "{}", s.get_io_message());
         std::fs::remove_file(file).ok();
@@ -2316,10 +2414,93 @@ mod ui_tests {
         r.invoke_close();
     }
 
+    fn the_backup_page_saves_folders_backs_up_and_restores() {
+        use crate::BackupState;
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository};
+        use slint::{ComponentHandle, Model};
+        let home = std::env::temp_dir().join(format!("pos-app-backup-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let ctx = Arc::new(supervisor::Ctx {
+            sales: Arc::new(pos_db::SalesDb::open(data.join("checkout.db")).unwrap()),
+            products: Arc::new(ProductsDb::open(data.join("products.db")).unwrap()),
+            users: Arc::new(UsersDb::open(data.join("users.db")).unwrap()),
+            config: Arc::new(ConfigDb::open(data.join("config.db")).unwrap()),
+            receipts: Some(home.join("receipts")),
+            printers: Arc::new(pos_print::FakePrinterSystem::default()),
+        });
+        let boss = ctx.users.add_user("Boss", "boss", "x", Role::Manager, true).unwrap();
+        ctx.config.set("shop_note", "before").unwrap();
+        let store = pos_db::backup::Backups::new(&home);
+        // never the real Documents folder
+        store.save_settings(&pos_db::backup::Settings { destinations: Vec::new(), ..Default::default() }).unwrap();
+
+        let user = User { id: boss, full_name: "Boss".into(), username: "boss".into(), role: Role::Manager, is_active: true };
+        let win = supervisor::open(&user, ctx.clone(), || {}).unwrap();
+        assert!(win.get_backup_warning().contains("No backup"), "shown on whatever page: {}", win.get_backup_warning());
+        win.invoke_area_selected("data".into());
+        win.invoke_page_selected("backup".into());
+        pump();
+        let s = win.global::<BackupState>();
+        assert!(s.get_manager() && s.get_status_level() == 2);
+        s.invoke_save();
+        assert!(s.get_message().contains("at least one folder"), "{}", s.get_message());
+        crate::dialogs::answer_with(home.join("usb"));
+        s.invoke_add_folder();
+        assert_eq!(s.get_folders().row_count(), 1);
+        assert!(s.get_folders().row_data(0).unwrap().ok);
+        s.set_keep_daily("0".into());
+        s.invoke_save();
+        assert!(!s.get_message_ok(), "{}", s.get_message());
+        s.set_keep_daily("7".into());
+        s.invoke_save();
+        assert!(s.get_message_ok(), "{}", s.get_message());
+        assert_eq!(store.settings().keep_daily, 7);
+
+        // the backup runs on its own thread and reports back
+        s.invoke_backup_now();
+        for _ in 0..100 {
+            pump();
+            if !s.get_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!s.get_busy() && s.get_message().contains("Backup complete"), "{}", s.get_message());
+        assert_eq!((s.get_history().row_count(), s.get_status_level(), win.get_backup_warning().to_string()), (1, 1, String::new()), "one copy is amber, no banner");
+        let file = std::fs::read_dir(home.join("usb")).unwrap().next().unwrap().unwrap().path();
+
+        crate::dialogs::answer_with(&file);
+        s.invoke_check();
+        assert!(s.get_message().contains("sound") && s.get_message().contains("1 users"), "{}", s.get_message());
+
+        ctx.config.set("shop_note", "after").unwrap();
+        crate::dialogs::answer_with(&file);
+        s.invoke_restore();
+        assert!(s.get_confirm().contains("replaced"), "{} {}", s.get_confirm(), s.get_message());
+        s.invoke_restore_cancelled();
+        assert!(!store.restore_waiting());
+        crate::dialogs::answer_with(&file);
+        s.invoke_restore();
+        s.invoke_restore_confirmed();
+        assert!(s.get_restored().contains("open it again"), "{}", s.get_message());
+        assert!(store.restore_waiting());
+
+        // "the next start"
+        drop((win, ctx));
+        pump();
+        store.apply_pending(|d| crate::startup::open_databases(d).map(drop).map_err(|e| e.to_string())).unwrap().unwrap();
+        let config = ConfigDb::open(data.join("config.db")).unwrap();
+        assert_eq!(config.get("shop_note").unwrap().as_deref(), Some("before"));
+        std::fs::remove_dir_all(home).ok();
+    }
+
     #[test]
     fn ui_scenarios() {
         init_backend();
         let scenarios: &[(&str, fn())] = &[
+            ("the_backup_page_saves_folders_backs_up_and_restores", the_backup_page_saves_folders_backs_up_and_restores),
             ("a_sale_can_be_voided_or_refunded_from_transactions", a_sale_can_be_voided_or_refunded_from_transactions),
             ("a_shift_from_float_check_to_confirmed_count", a_shift_from_float_check_to_confirmed_count),
             ("the_pickup_page_saves_checks_and_prints_a_test_ticket", the_pickup_page_saves_checks_and_prints_a_test_ticket),
@@ -2331,6 +2512,7 @@ mod ui_tests {
             ("reports_open_close_count_and_print_a_cashiers_session", reports_open_close_count_and_print_a_cashiers_session),
             ("transactions_searches_filters_pages_and_reprints", transactions_searches_filters_pages_and_reprints),
             ("transactions_filters_live_and_by_date", transactions_filters_live_and_by_date),
+            ("price_tags_are_picked_previewed_and_saved_as_a_pdf", price_tags_are_picked_previewed_and_saved_as_a_pdf),
             ("a_regular_item_can_add_its_case", a_regular_item_can_add_its_case),
             ("a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight", a_weighed_case_follows_its_singles_unit_and_takes_a_part_weight),
             ("the_stock_tab_shows_and_adjusts_decimal_stock", the_stock_tab_shows_and_adjusts_decimal_stock),
@@ -2354,5 +2536,37 @@ mod ui_tests {
             }
         }
         assert!(failed.is_empty(), "these UI scenarios failed: {failed:?}");
+    }
+}
+
+#[cfg(test)]
+mod screen_characters {
+    /// Windows draws a missing symbol as an empty box. Only characters its standard UI font has
+    /// (and the tick and warning sign, seen working there) may be used on screen.
+    #[test]
+    fn the_screens_use_only_characters_windows_can_draw() {
+        const ALLOWED: &str = "·×÷–—“”‘’•…‹›←→−▲▼✓⚠";
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut bad = Vec::new();
+        let mut folders = vec![root.join("ui"), root.join("src")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // test code and comments never reach the screen
+                let shown = text.split("#[cfg(test)]").next().unwrap_or_default();
+                for line in shown.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                    let code = line.split(" // ").next().unwrap_or_default();
+                    bad.extend(code.chars().filter(|c| !c.is_ascii() && !ALLOWED.contains(*c)).map(|c| format!("{c} in {}", path.display())));
+                }
+            }
+        }
+        bad.sort();
+        bad.dedup();
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

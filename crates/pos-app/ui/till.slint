@@ -2,6 +2,7 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AmberButton, CheckRow, Field } from "widgets.slint";
+import { PrefsBox } from "till_prefs.slint";
 import { MiscBox, PickLine, PriceBox, RemoveBox } from "till_tools.slint";
 export { PickLine }
 
@@ -47,6 +48,7 @@ component Side inherits Btn {
 }
 
 export component TillWindow inherits Window {
+    icon: @image-url("../../../assets/icon_256.png");
     title: "POS System — Cashier";
     preferred-width: 1280px;
     preferred-height: 720px;
@@ -105,6 +107,14 @@ export component TillWindow inherits Window {
     callback qty-step(int);
     callback dismiss();
     callback next-mode();
+    in-out property <bool> prefs-open;
+    in property <bool> prefs-locked;
+    in property <bool> prefs-shop-prints;
+    in-out property <int> prefs-after;
+    in-out property <int> prefs-mode;
+    in-out property <int> prefs-receipt;
+    callback open-prefs();
+    callback save-prefs();
     callback pick(int);
     callback quick-key(int);
     callback edit-qty(int);
@@ -193,6 +203,12 @@ export component TillWindow inherits Window {
     keys-scope := FocusScope {
         // capture: the search box would otherwise swallow the arrows
         capture-key-pressed(e) => {
+            // the box swallows everything, so a scan can't add items behind it
+            if root.prefs-open {
+                if e.text == Key.Escape { root.prefs-open = false; }
+                if e.text == Key.Return { root.save-prefs(); }
+                return accept;
+            }
             if root.paying {
                 if e.text == Key.Escape { root.pay-cancel(); return accept; }
                 if e.modifiers.control && (e.text == "p" || e.text == "P") && !root.pay-print-locked { root.pay-print = !root.pay-print; return accept; }
@@ -214,6 +230,8 @@ export component TillWindow inherits Window {
             if e.text == Key.F7 { root.quick-key(6); return accept; }
             if e.text == Key.F8 { root.quick-key(7); return accept; }
             if e.text == Key.Escape { root.dismiss(); return accept; }
+            // as in Python: Insert steps through the search modes
+            if e.text == Key.Insert { root.next-mode(); search-box.focus-input(); return accept; }
             // as in Python: Up leaves the search (or the first result) for the Qty box, where
             // the arrows change the number and Enter comes back
             if e.text == Key.DownArrow {
@@ -245,9 +263,13 @@ export component TillWindow inherits Window {
                         padding-left: 10px;
                         Btn { width: 130px; height: 30px; radius: 15px; fill: transparent; line: Theme.accent; text: root.mode; clicked => { root.next-mode(); search-box.focus-input(); } }
                     }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn { width: 80px; height: 30px; radius: 15px; fill: transparent; line: Theme.accent; text: "Settings"; clicked => { root.open-prefs(); } }
+                    }
                 }
                 Text { text: root.clock; color: #9a9690; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                Btn { x: parent.width - 100px; y: 7px; width: 86px; height: 30px; radius: 15px; fill: Theme.accent; ink: Theme.dark; text: "Logout  ↗"; clicked => { root.logout(); } }
+                Btn { x: parent.width - 100px; y: 7px; width: 86px; height: 30px; radius: 15px; fill: Theme.accent; ink: Theme.dark; text: "Logout"; clicked => { root.logout(); } }
             }
             HorizontalLayout {
                 // quick keys
@@ -291,7 +313,7 @@ export component TillWindow inherits Window {
                             border-radius: 16px;
                             border-width: 2px;
                             text <=> root.search;
-                            placeholder: "Scan or search products  ·  ↵ on empty = Checkout";
+                            placeholder: "Scan or search products  ·  Enter on empty = Checkout";
                             force-upper: true;
                             edited(t) => { root.search-edited(); }
                             accepted => { root.search-enter(); }
@@ -363,7 +385,7 @@ export component TillWindow inherits Window {
                                 Cell { text: l.total; font-weight: 700; }
                                 Rectangle {
                                     width: 60px;
-                                    Btn { x: 17px; y: 6px; width: 26px; height: 26px; radius: 5px; text: "✕"; fill: Theme.red; clicked => { root.remove(i); } }
+                                    Btn { x: 17px; y: 6px; width: 26px; height: 26px; radius: 5px; text: "×"; fill: Theme.red; clicked => { root.remove(i); } }
                                 }
                             }
                         }
@@ -395,9 +417,9 @@ export component TillWindow inherits Window {
                             padding: 10px;
                             spacing: 8px;
                             Side { text: "Clear Cart"; clicked => { root.clear(); } }
-                            Side { text: "✱  Misc Item"; clicked => { root.open-misc(); } }
-                            Side { text: "▦  Price Check"; clicked => { root.open-price(); } }
-                            Side { text: "⊘  Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
+                            Side { text: "Misc Item"; clicked => { root.open-misc(); } }
+                            Side { text: "Price Check"; clicked => { root.open-price(); } }
+                            Side { text: "Remove Items"; fill: #7A1F1F; line: #8f2a2a; clicked => { root.open-remove(); } }
                             Side { text: "Open Drawer"; clicked => { root.open-drawer(); } }
                             Side { text: "Supervisor"; clicked => { root.supervisor(); } }
                             if root.can-reprint : Side { text: "Reprint Last"; clicked => { root.reprint(); search-box.focus-input(); } }
@@ -580,6 +602,17 @@ export component TillWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.prefs-open : PrefsBox {
+        cashier: root.cashier;
+        locked: root.prefs-locked;
+        shop-prints: root.prefs-shop-prints;
+        after <=> root.prefs-after;
+        mode <=> root.prefs-mode;
+        receipt <=> root.prefs-receipt;
+        save => { root.save-prefs(); }
+        cancel => { root.prefs-open = false; search-box.focus-input(); }
     }
 
     if root.ask != "" : Rectangle {

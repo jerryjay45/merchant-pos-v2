@@ -1,0 +1,61 @@
+// The cashier's own settings, as in Python's gear window.
+import { Theme } from "theme.slint";
+import { AmberButton } from "widgets.slint";
+
+component Choices inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <bool> usable: true;
+    in-out property <int> picked;
+    spacing: 6px;
+    opacity: root.usable ? 1.0 : 0.45;
+    for o[i] in root.options : Rectangle {
+        height: 32px;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: root.picked == i ? Theme.accent : white;
+        Text { text: o; color: Theme.text; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        TouchArea { clicked => { if root.usable { root.picked = i; } } }
+    }
+}
+
+export component PrefsBox inherits Rectangle {
+    in property <string> cashier;
+    in property <bool> locked;
+    in property <bool> shop-prints;
+    in-out property <int> after;
+    in-out property <int> mode;
+    in-out property <int> receipt;
+    callback save();
+    callback cancel();
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: 420px;
+        height: box.preferred-height;
+        background: white;
+        border-radius: 12px;
+        box := VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            Text { text: "Settings for " + root.cashier; font-size: 14px; font-weight: 700; color: Theme.text; }
+            Text { text: "After an item is added from the search box:"; font-size: 12px; color: Theme.text; }
+            Choices { options: ["Keep last type", "Switch back"]; picked <=> root.after; }
+            Text { text: "Switch back to:"; font-size: 12px; color: root.after == 1 ? Theme.text : Theme.muted; }
+            Choices { options: ["Hybrid", "Code", "Name"]; usable: root.after == 1; picked <=> root.mode; }
+            Text { text: "At checkout, the Print receipt box starts:"; font-size: 12px; color: Theme.text; }
+            Choices {
+                options: [root.shop-prints ? "Shop setting (ticked)" : "Shop setting (unticked)", "Ticked", "Unticked"];
+                usable: !root.locked;
+                picked <=> root.receipt;
+            }
+            if root.locked : Text { text: "Your supervisor has set this for everyone."; font-size: 11px; color: Theme.muted; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                AmberButton { text: "Cancel"; clicked => { root.cancel(); } }
+                AmberButton { text: "Save"; clicked => { root.save(); } }
+            }
+        }
+    }
+}

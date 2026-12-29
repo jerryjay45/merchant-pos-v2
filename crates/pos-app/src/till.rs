@@ -3,6 +3,7 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use pos_core::cashier_prefs::{receipt_locked, CashierPrefs};
 use pos_core::{
     parse_cash, CountBy, DrawerRepository, ShiftCash, TakingsRepository,
     receipt_format::{format_sale_lines, Biz, Receipt, SaleItem},
@@ -68,6 +69,8 @@ struct Till {
     carts: [Cart; CARTS],
     active: usize,
     mode: SearchMode,
+    prefs: CashierPrefs,
+    role: Role,
     results: Vec<SellItem>,
     selected: Option<usize>,
     quick: Vec<Option<i64>>,
@@ -194,13 +197,33 @@ impl Env {
         self.show(win);
     }
 
+    /// Adds something found through the search box, then switches the type back if asked to.
+    fn add_searched(&self, win: &TillWindow, item: SellItem) {
+        {
+            let mut t = self.till.borrow_mut();
+            if t.prefs.switch_back {
+                t.mode = t.prefs.return_mode;
+            }
+        }
+        self.add(win, item);
+        self.show(win);
+    }
+
+    fn save_prefs(&self, win: &TillWindow, prefs: CashierPrefs) {
+        let user = self.till.borrow().user_id;
+        match prefs.save(&*self.ctx.config, user) {
+            Ok(()) => self.till.borrow_mut().prefs = prefs,
+            Err(e) => win.set_notice(format!("Could not save your settings: {e}").into()),
+        }
+    }
+
     fn enter(&self, win: &TillWindow) {
         let selected = {
             let t = self.till.borrow();
             t.selected.and_then(|i| t.results.get(i).cloned())
         };
         if let Some(item) = selected {
-            return self.add(win, item);
+            return self.add_searched(win, item);
         }
         let raw = win.get_search();
         let text = clean_scan(&raw);
@@ -213,10 +236,10 @@ impl Env {
             Err(e) => return win.set_notice(format!("Could not search: {e}").into()),
         };
         if let Some(item) = exact {
-            return self.add(win, item);
+            return self.add_searched(win, item);
         }
         if found.len() == 1 {
-            return self.add(win, found.remove(0));
+            return self.add_searched(win, found.remove(0));
         }
         self.close_results(win);
         if found.is_empty() {
@@ -324,6 +347,7 @@ impl Env {
         if !self.ctx.users.close_shift(session, total, by.id).map_err(text)? {
             return Err("This shift was already closed.".into());
         }
+        crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
         let float = self.ctx.users.shift_state(session).map_err(text)?.float;
         match (float, count_by) {
             (Some(_), CountBy::Cashier) => {
@@ -358,6 +382,8 @@ impl Env {
     /// Saves the count of record and says how it came out.
     fn record_count(&self, win: &TillWindow, session: i64, counted: i64, by: i64) -> Result<(), String> {
         self.ctx.users.set_count(session, counted, by).map_err(|e| e.to_string())?;
+        // the day's money is final now
+        crate::backup_page::automatic(&crate::backup_page::backups(&self.ctx), "shift");
         let expected = self.expected(session)?;
         let difference = match counted - expected {
             0 => "The drawer balances.".to_string(),
@@ -390,8 +416,13 @@ impl Env {
         }
         let cfg = &self.ctx.config;
         let default = cfg.get_bool("checkout_print_receipt_default", true).unwrap_or(true);
-        win.set_pay_print(default);
-        win.set_pay_print_locked(!cfg.get_bool("cashier_can_skip_receipt", true).unwrap_or(true));
+        let (role, mine) = {
+            let t = self.till.borrow();
+            (t.role, t.prefs.print_receipt)
+        };
+        let locked = receipt_locked(&**cfg, role).unwrap_or(false);
+        win.set_pay_print(if locked { default } else { mine.unwrap_or(default) });
+        win.set_pay_print_locked(locked);
         win.set_pay_total(win.get_total());
         win.set_pay_method(0);
         win.set_pay_cash("".into());
@@ -878,6 +909,7 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     let quick_cash: Vec<f64> = quick_cash.into_iter().take(4).collect();
     let labels: Vec<SharedString> = quick_cash.iter().map(|a| format_money(pos_core::to_cents(*a), &symbol).into()).collect();
     win.set_quick_amounts(ModelRc::new(VecModel::from(labels)));
+    let prefs = CashierPrefs::load(&**cfg, user.id).unwrap_or_default();
     let till = Till {
         user_id: user.id,
         cashier: user.full_name.clone(),
@@ -888,7 +920,9 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
         checked: None,
         carts: Default::default(),
         active: 0,
-        mode: SearchMode::default(),
+        mode: prefs.starting_mode(),
+        prefs,
+        role: user.role,
         results: Vec::new(),
         selected: None,
         quick,
@@ -963,14 +997,58 @@ pub fn open(user: &User, ctx: Arc<Ctx>, logout: impl Fn() + 'static) -> Result<T
     on!(on_pick, |e, w, i| {
         let item = e.till.borrow().results.get(i as usize).cloned();
         if let Some(item) = item {
-            e.add(w, item);
+            e.add_searched(w, item);
         }
     });
     on!(on_next_mode, |e, w| {
         let mode = e.till.borrow().mode.next();
         e.till.borrow_mut().mode = mode;
+        let prefs = CashierPrefs { search_mode: mode, ..e.till.borrow().prefs };
+        e.save_prefs(w, prefs);
         e.close_results(w);
         e.show(w);
+    });
+    on!(on_open_prefs, |e, w| {
+        if e.till.borrow().ask.is_some() || w.get_paying() {
+            return;
+        }
+        let cfg = &e.ctx.config;
+        let (p, role) = {
+            let t = e.till.borrow();
+            (t.prefs, t.role)
+        };
+        let index = |m: SearchMode| match m {
+            SearchMode::Hybrid => 0,
+            SearchMode::Code => 1,
+            SearchMode::Name => 2,
+        };
+        w.set_prefs_after(i32::from(p.switch_back));
+        w.set_prefs_mode(index(p.return_mode));
+        w.set_prefs_receipt(match p.print_receipt {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        });
+        w.set_prefs_locked(receipt_locked(&**cfg, role).unwrap_or(false));
+        w.set_prefs_shop_prints(cfg.get_bool("checkout_print_receipt_default", true).unwrap_or(true));
+        w.set_prefs_open(true);
+        w.invoke_focus_search();
+    });
+    on!(on_save_prefs, |e, w| {
+        let mut p = e.till.borrow().prefs;
+        p.switch_back = w.get_prefs_after() == 1;
+        p.return_mode = [SearchMode::Hybrid, SearchMode::Code, SearchMode::Name][w.get_prefs_mode().clamp(0, 2) as usize];
+        // a locked cashier's receipt choice is never changed
+        if !w.get_prefs_locked() {
+            p.print_receipt = [None, Some(true), Some(false)][w.get_prefs_receipt().clamp(0, 2) as usize];
+        }
+        e.save_prefs(w, p);
+        if p.switch_back {
+            e.till.borrow_mut().mode = p.return_mode;
+        }
+        w.set_prefs_open(false);
+        e.show(w);
+        w.invoke_focus_search();
     });
     on!(on_quick_key, |e, w, i| e.quick_key(w, i as usize));
     on!(on_edit_qty, |e, w, i| {

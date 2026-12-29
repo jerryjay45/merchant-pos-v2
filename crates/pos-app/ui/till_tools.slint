@@ -38,7 +38,7 @@ component Card inherits Rectangle {
                 Rectangle {
                     x: parent.width - 44px;
                     width: 36px;
-                    Text { text: "✕"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { text: "×"; color: white; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { clicked => { root.close(); } }
                 }
             }
@@ -61,7 +61,7 @@ export component MiscBox inherits Card {
     in property <string> error;
     callback changed();
     callback add();
-    title: "✱  Miscellaneous Item";
+    title: "Miscellaneous Item";
     FieldLabel { text: "Description"; }
     first := Field {
         text <=> root.desc;
@@ -90,7 +90,7 @@ export component MiscBox inherits Card {
     HorizontalLayout {
         spacing: 10px;
         ToolBtn { width: 100px; text: "Cancel"; fill: Theme.dark-2; ink: white; clicked => { root.close(); } }
-        ToolBtn { text: "✚  Add to Cart"; active: root.ready; clicked => { root.add(); } }
+        ToolBtn { text: "Add to Cart"; active: root.ready; clicked => { root.add(); } }
     }
 }
 
@@ -107,7 +107,7 @@ export component PriceBox inherits Card {
     callback edited();
     callback pick(int);
     callback add();
-    title: "▦  Price Check";
+    title: "Price Check";
     FieldLabel { text: "Scan a barcode or type a product name"; }
     box := Field {
         text <=> root.search;
@@ -154,7 +154,7 @@ export component RemoveBox inherits Card {
     callback toggle(int);
     callback confirm();
     property <int> to-password;
-    title: "⊘  Remove Items";
+    title: "Remove Items";
     Text {
         text: root.needs-approval ? "Select items to remove. A supervisor or manager must approve." : "Select items to remove.";
         color: Theme.label;

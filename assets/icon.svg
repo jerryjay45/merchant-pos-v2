@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 120 120">
+  <title>Merchant POS</title>
+  <rect width="120" height="120" rx="26" fill="#111111"/>
+  <path d="M40,58 C40,20 80,20 80,58" fill="none" stroke="#F0A028" stroke-width="8" stroke-linecap="round"/>
+  <polygon points="24,60 96,60 86,100 34,100" fill="#F0A028" stroke="#F0A028" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="18" y="52" width="84" height="12" rx="6" fill="#F0A028"/>
+  <polyline points="42,92 42,72 60,86 78,72 78,92" fill="none" stroke="#111111" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

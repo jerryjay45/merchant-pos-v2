@@ -3,6 +3,8 @@
 //! so the Rust app can be pointed at an existing data folder.
 
 mod catalog;
+mod dbf_import;
+pub use dbf_import::{ImportOptions, ImportSummary};
 mod packaging;
 #[cfg(test)]
 mod packaging_tests;
@@ -10,6 +12,7 @@ mod item_groups;
 mod products;
 mod stock;
 mod till;
+pub mod backup;
 pub mod refunds;
 pub mod report;
 mod sales;

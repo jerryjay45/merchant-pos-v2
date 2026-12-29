@@ -56,7 +56,7 @@ component Labeled inherits VerticalLayout {
     if root.hint != "" : Hint { text: root.hint; }
 }
 
-// A text box you can type in (any printer name) with a ▾ list of the installed printers and a refresh.
+// A text box you can type in (any printer name) with a ▼ list of the installed printers and a refresh.
 export component QueueField inherits VerticalLayout {
     in-out property <string> text;
     in property <[string]> queues;
@@ -74,8 +74,8 @@ export component QueueField inherits VerticalLayout {
             placeholder: root.placeholder;
             edited(t) => { root.edited(); }
         }
-        OutlineButton { width: 40px; text: root.open ? "▴" : "▾"; clicked => { root.open = !root.open; } }
-        OutlineButton { width: 40px; text: "↻"; clicked => { root.refresh(); } }
+        OutlineButton { width: 40px; text: root.open ? "▲" : "▼"; clicked => { root.open = !root.open; } }
+        OutlineButton { width: 80px; text: "Refresh"; clicked => { root.refresh(); } }
     }
     if root.open : Rectangle {
         border-width: 1px;
@@ -92,12 +92,14 @@ export component QueueField inherits VerticalLayout {
             vertical-alignment: center;
         }
         ScrollView {
-            for name in root.queues : Rectangle {
-                y: 0px;
-                height: 30px;
-                background: row-touch.has-hover ? #FBF3DF : transparent;
-                Text { x: 10px; text: name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; width: parent.width - 20px; }
-                row-touch := TouchArea { clicked => { root.text = name; root.open = false; root.edited(); } }
+            VerticalLayout {
+                alignment: start;
+                for name in root.queues : Rectangle {
+                    height: 30px;
+                    background: row-touch.has-hover ? #FBF3DF : transparent;
+                    Text { x: 10px; text: name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; width: parent.width - 20px; }
+                    row-touch := TouchArea { clicked => { root.text = name; root.open = false; root.edited(); } }
+                }
             }
         }
     }
@@ -156,7 +158,7 @@ export component PrinterSetupPage inherits Rectangle {
                     }
                 }
                 for note in PrinterSetupState.notes : Text {
-                    text: (note.level == 2 ? "⚠  " : note.level == 0 ? "✓  " : "ℹ  ") + note.text;
+                    text: (note.level == 2 ? "⚠  " : note.level == 0 ? "✓  " : "•  ") + note.text;
                     color: note.level == 2 ? Theme.red : note.level == 0 ? Theme.green : Theme.muted;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -266,7 +268,7 @@ export component PrinterSetupPage inherits Rectangle {
             }
             AmberButton {
                 height: 38px;
-                text: "💾  Save Printer Setup";
+                text: "Save Printer Setup";
                 clicked => { PrinterSetupState.save(); }
             }
         }
