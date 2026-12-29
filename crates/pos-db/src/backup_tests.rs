@@ -172,3 +172,65 @@ fn old_backups_are_thinned_to_days_then_weeks_and_others_are_left_alone() {
     ];
     assert_eq!(left, expected);
 }
+
+#[test]
+fn big_files_go_into_the_backup_in_chunks_and_come_back_whole() {
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let (_root, b, dest) = shop("big");
+    // 5 MB of repeatable noise: several chunks, and it does not compress away
+    let mut x: u32 = 12345;
+    let big: Vec<u8> = (0..5_000_000)
+        .map(|_| {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 24) as u8
+        })
+        .collect();
+    let (big_path, empty_path) = (b.home.join("receipts/SAM/big.bin"), b.home.join("receipts/SAM/empty.txt"));
+    fs::write(&big_path, &big).unwrap();
+    fs::write(&empty_path, b"").unwrap();
+    let original = file_hash(&big_path).unwrap();
+
+    let made = b.create("manual", at("2026-12-01 10:00:00")).unwrap();
+    assert!(made.ok, "{made:?}");
+    let file = dest.join(made.file.unwrap());
+    let manifest = verify(&file).unwrap();
+    assert_eq!(manifest["files"]["receipts/SAM/big.bin"]["size"], 5_000_000);
+    assert_eq!(manifest["files"]["receipts/SAM/big.bin"]["sha256"].as_str().unwrap(), original);
+    assert_eq!(manifest["files"]["receipts/SAM/empty.txt"]["size"], 0);
+
+    // lose them, restore, and they are back byte for byte
+    fs::remove_file(&big_path).unwrap();
+    fs::remove_file(&empty_path).unwrap();
+    b.stage_restore(&file, at("2026-12-02 10:00:00")).unwrap();
+    b.apply_pending(|_| Ok(())).unwrap().unwrap();
+    assert_eq!(file_hash(&big_path).unwrap(), original);
+    assert!(empty_path.exists());
+}
+
+#[test]
+fn the_databases_are_free_again_as_soon_as_their_copies_exist() {
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let (_root, b, _) = shop("free");
+    let scratch = Scratch::new("snapshot").unwrap();
+    let copies = b.snapshot(&scratch.0).unwrap();
+    assert_eq!(copies.iter().map(|(_, n)| *n).collect::<Vec<_>>(), DBS, "sales first");
+
+    // nothing is still held: a writer gets straight in, on every database
+    for name in DBS {
+        let writer = Connection::open(b.database(name)).unwrap();
+        writer.busy_timeout(Duration::from_millis(1)).unwrap();
+        assert!(writer.execute("UPDATE settings SET value = 'later'", []).is_ok(), "{name} is still locked");
+    }
+    // and the copies hold what was there at the snapshot, not that later write
+    for (copy, name) in &copies {
+        let got: String = Connection::open(copy).unwrap().query_row("SELECT value FROM settings WHERE key = 'who'", [], |r| r.get(0)).unwrap();
+        assert_eq!(got, *name);
+    }
+
+    // a missing database stops it before anything is locked
+    fs::remove_file(b.database("users")).unwrap();
+    assert_eq!(b.snapshot(&scratch.0).unwrap_err(), "users.db was not found.");
+    let writer = Connection::open(b.database("checkout")).unwrap();
+    writer.busy_timeout(Duration::from_millis(1)).unwrap();
+    assert!(writer.execute("UPDATE settings SET value = 'again'", []).is_ok());
+}

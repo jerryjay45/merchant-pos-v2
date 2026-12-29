@@ -158,6 +158,23 @@ fn hash(mut from: impl Read, mut also: Option<&mut File>) -> io::Result<String> 
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Copies `from` into `to` a chunk at a time and returns what it copied: its SHA-256 and length.
+fn stream(mut from: impl Read, to: &mut impl Write) -> io::Result<(String, u64)> {
+    let mut h = Sha256::new();
+    let mut chunk = vec![0; 1 << 20];
+    let mut size = 0u64;
+    loop {
+        let n = from.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&chunk[..n]);
+        to.write_all(&chunk[..n])?;
+        size += n as u64;
+    }
+    Ok((h.finalize().iter().map(|b| format!("{b:02x}")).collect(), size))
+}
+
 fn file_hash(path: &Path) -> io::Result<String> {
     hash(File::open(path)?, None)
 }
@@ -420,28 +437,35 @@ impl Backups {
             .collect()
     }
 
-    fn build(&self, zip_path: &Path, scratch: &Path, kind: &str, tid: &str, include_files: bool, now: NaiveDateTime) -> Result<(), String> {
-        let mut sources = Vec::new();
+    /// Copies the four databases while they are held against writing, so they agree with each other
+    /// (by this or any other till on these files). Reading carries on; a sale waits a moment. Only the
+    /// copying happens in here: the lock is let go as this returns, so nothing slow (the integrity
+    /// checks, the zip, the copies to the folders) ever holds a sale up.
+    fn snapshot(&self, scratch: &Path) -> Result<Vec<(PathBuf, &'static str)>, String> {
         if let Some(name) = DBS.iter().find(|n| !self.database(n).exists()) {
             return Err(format!("{name}.db was not found."));
         }
-        // The four are held against writing (by this or any other till on these files) until all
-        // are copied, so they agree with each other. Reading carries on; a sale waits a moment.
         let held = self.hold()?;
+        let mut copies = Vec::new();
         for name in DBS {
-            let live = self.database(name);
             let copy = scratch.join(format!("{name}.db"));
             let mut to = Connection::open(&copy).map_err(say)?;
-            copy_database(&live, &mut to)?;
+            copy_database(&self.database(name), &mut to)?;
             // one self-contained file
             to.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(())).map_err(say)?;
-            drop(to);
-            if !sound(&copy) {
-                return Err(format!("The copy of {name}.db failed SQLite's integrity check."));
-            }
-            sources.push((copy, format!("databases/{name}.db")));
+            copies.push((copy, name));
         }
         drop(held);
+        Ok(copies)
+    }
+
+    fn build(&self, zip_path: &Path, scratch: &Path, kind: &str, tid: &str, include_files: bool, now: NaiveDateTime) -> Result<(), String> {
+        let copies = self.snapshot(scratch)?;
+        // checked after the databases are free again: on a big database this takes a while
+        if let Some((_, name)) = copies.iter().find(|(copy, _)| !sound(copy)) {
+            return Err(format!("The copy of {name}.db failed SQLite's integrity check."));
+        }
+        let mut sources: Vec<(PathBuf, String)> = copies.into_iter().map(|(copy, name)| (copy, format!("databases/{name}.db"))).collect();
         if include_files {
             files_under(&self.home.join("receipts"), "receipts", &mut sources);
             files_under(&self.home.join("labels"), "labels", &mut sources);
@@ -450,15 +474,17 @@ impl Backups {
         let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let mut listed = BTreeMap::new();
         for (path, name) in sources {
-            // a receipt that vanishes mid-backup is skipped; a database must be there
-            let data = match fs::read(&path) {
-                Ok(d) => d,
+            // a receipt that vanishes before it is opened is skipped; a database must be there
+            let file = match File::open(&path) {
+                Ok(f) => f,
                 Err(_) if !name.starts_with("databases/") => continue,
                 Err(e) => return Err(say(e)),
             };
-            zip.start_file(name.as_str(), options).map_err(say)?;
-            zip.write_all(&data).map_err(say)?;
-            listed.insert(name, json!({ "sha256": hash(data.as_slice(), None).map_err(say)?, "size": data.len() }));
+            let huge = file.metadata().is_ok_and(|m| m.len() > 3 << 30);
+            zip.start_file(name.as_str(), options.large_file(huge)).map_err(say)?;
+            // in chunks, so a big database never sits in memory whole
+            let (sha256, size) = stream(file, &mut zip).map_err(say)?;
+            listed.insert(name, json!({ "sha256": sha256, "size": size }));
         }
         let manifest = json!({
             "format": FORMAT, "app": "Merchant POS Systems", "app_version": APP_VERSION, "terminal": tid,
