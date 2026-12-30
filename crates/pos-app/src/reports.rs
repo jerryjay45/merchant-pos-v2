@@ -5,8 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use pos_core::{
     fmt_qty, format_money, parse_cash, receipt_format::ReportType, setup_settings::CashDrawer, user_admin::UserAdminRepository,
-    CountBy, DrawerRepository, ShiftRepository, TakingsRepository,
-};
+    CountBy, };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 
 use crate::{

@@ -5,12 +5,10 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use pos_core::cashier_prefs::{receipt_locked, CashierPrefs};
 use pos_core::{
-    parse_cash, CountBy, DrawerRepository, ShiftCash, TakingsRepository,
-    receipt_format::{format_sale_lines, Biz, Receipt, SaleItem},
+    parse_cash, CountBy, ShiftCash, receipt_format::{format_sale_lines, Biz, Receipt, SaleItem},
     pickup_ticket::{PickupItem, PickupReceipt},
     print_settings::PrintSettings,
-    settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, ShiftRepository,
-};
+    settle, NewSale, PayMethod, SaleLine, };
 use pos_print::{
     logo::Logo,
     manager::{drawer_only_job, finish, load_pickup_settings, pickup_job, receipt_job},
@@ -19,7 +17,7 @@ use pos_print::{
 
 use pos_core::{
     clean_scan, fmt_qty, format_money, parse_decimal_qty, Cart, ConfigRepository, DiscountLevel, ProductRepository,
-    QuickKeyRepository, Role, SearchMode, SellItem, TillRepository, User,
+    QuickKeyRepository, Role, SearchMode, SellItem, User,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 

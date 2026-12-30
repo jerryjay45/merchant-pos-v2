@@ -619,7 +619,7 @@ mod ui_tests {
     }
 
     fn the_till_scans_weighs_searches_keeps_three_carts_and_asks_before_clearing() {
-        use pos_core::{SalesRepository, StockRepository};
+        use pos_core::{StockRepository};
         init_backend();
         let paper = pos_print::FakePrinterSystem::default();
         let ctx = Arc::new(supervisor::Ctx {
@@ -851,7 +851,7 @@ mod ui_tests {
     }
 
     fn reports_open_close_count_and_print_a_cashiers_session() {
-        use pos_core::{user_admin::UserAdminRepository, ConfigRepository, SalesRepository, ShiftRepository};
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository};
         init_backend();
         let paper = pos_print::FakePrinterSystem::default();
         let ctx = Arc::new(supervisor::Ctx {
@@ -920,7 +920,7 @@ mod ui_tests {
 
     fn transactions_filters_live_and_by_date() {
         use chrono::Datelike;
-        use pos_core::{user_admin::UserAdminRepository, SalesRepository};
+        use pos_core::{user_admin::UserAdminRepository};
         init_backend();
         let ctx = Arc::new(supervisor::Ctx {
             config: Arc::new(ConfigDb::open_in_memory().unwrap()),
@@ -988,7 +988,7 @@ mod ui_tests {
     }
 
     fn transactions_searches_filters_pages_and_reprints() {
-        use pos_core::{user_admin::UserAdminRepository, SalesRepository};
+        use pos_core::{user_admin::UserAdminRepository};
         init_backend();
         let paper = pos_print::FakePrinterSystem::default();
         let ctx = Arc::new(supervisor::Ctx {
@@ -2162,7 +2162,6 @@ mod ui_tests {
     }
 
     fn a_shift_from_float_check_to_confirmed_count() {
-        use pos_core::{DrawerRepository, ShiftRepository};
         init_backend();
         let paper = pos_print::FakePrinterSystem::default();
         let ctx = Arc::new(supervisor::Ctx {
@@ -2304,7 +2303,7 @@ mod ui_tests {
 
     fn a_sale_can_be_voided_or_refunded_from_transactions() {
         use crate::{RefundState, TransactionsState};
-        use pos_core::{user_admin::UserAdminRepository, ConfigRepository, DrawerRepository, SalesRepository, StockRepository, TakingsRepository};
+        use pos_core::{user_admin::UserAdminRepository, ConfigRepository, StockRepository};
         use slint::{ComponentHandle, Model};
         let (win, ctx, printers) = printer_window();
         ctx.config.set("stock_tracking", "1").unwrap();

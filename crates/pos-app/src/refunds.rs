@@ -10,8 +10,7 @@ use pos_core::{
     quantity::parse_decimal_qty,
     receipt_format::{format_refund_lines, format_void_lines, Biz, Receipt},
     user_admin::UserAdminRepository,
-    ConfigRepository, DrawerRepository, Role, ShiftCash, TakingsRepository,
-};
+    ConfigRepository, Role, ShiftCash, };
 use pos_db::refunds::{RefundableLine, Reversal, OFFICE_PAID};
 use pos_print::manager::{finish, receipt_job};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};

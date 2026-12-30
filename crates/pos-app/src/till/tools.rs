@@ -2,8 +2,7 @@
 
 use pos_core::{
     case_breakdown, fmt_qty, format_money, parse_decimal_qty, stock_words, ProductRepository, SearchMode, SellItem, StockRepository,
-    TillRepository,
-};
+    };
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::Env;

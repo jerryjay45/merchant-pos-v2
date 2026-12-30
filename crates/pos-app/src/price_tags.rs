@@ -6,8 +6,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 use pos_core::{
     format_money,
     labels::{discount_tiers, draw_label, Font, LabelOptions, LabelProduct, Measure, Op, Paper},
-    ConfigRepository, ProductRepository, SellItem, TillRepository,
-};
+    ConfigRepository, ProductRepository, SellItem, };
 use pos_print::pages::print_labels;
 use pos_print::labels::{default_path, save_pdf, Fonts};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};

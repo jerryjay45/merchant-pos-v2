@@ -5,7 +5,7 @@
 use pos_core::{
     parse_cash,
     receipt_format::ReportType,
-    DrawerRepository, ShiftRepository, User,
+    User,
 };
 use pos_print::manager::drawer_only_job;
 use slint::ComponentHandle;

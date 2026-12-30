@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use pos_core::{
     areas_for, format_money, nav, ConfigRepository, Pager, ProductQuery, ProductRepository, ProductRow, Role, User,
 };
-use pos_db::{ConfigDb, ProductsDb, UsersDb};
+use pos_db::{ConfigStore, ProductsStore, SalesStore, UsersStore};
 use slint::{platform::WindowEvent, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{groups, product_form, quick_keys, stock, NavItem, ProductRowData, SupervisorWindow};
@@ -16,12 +16,12 @@ const PAGE_SIZE: u32 = 50; // same as the Python list
 
 /// Everything a signed-in window needs from storage.
 pub struct Ctx {
-    pub config: Arc<ConfigDb>,
-    pub products: Arc<ProductsDb>,
+    pub config: Arc<dyn ConfigStore>,
+    pub products: Arc<dyn ProductsStore>,
     /// For names in places like the stock history.
-    pub users: Arc<UsersDb>,
+    pub users: Arc<dyn UsersStore>,
     /// The sales record.
-    pub sales: Arc<pos_db::SalesDb>,
+    pub sales: Arc<dyn SalesStore>,
     /// Where text copies of receipts go (`None` in tests).
     pub receipts: Option<std::path::PathBuf>,
     /// The printers of this PC: what is installed, what a driver reports, and where bytes are sent.

@@ -15,6 +15,8 @@ mod till;
 pub mod backup;
 pub mod refunds;
 pub mod report;
+mod store;
+pub use store::{ConfigStore, ProductsStore, SalesStore, UsersStore};
 mod uid;
 mod sales;
 pub use sales::SalesDb;

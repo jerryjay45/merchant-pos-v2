@@ -6,8 +6,7 @@ use std::collections::HashMap;
 use pos_core::{
     receipt_format::{format_session_lines, Biz, CashSummary, GroupTotal, RefundPaid, ReportType, SessionReport, VoidedReceipt},
     print_settings::PrintSettings,
-    ConfigRepository, CountBy, DrawerRepository, ShiftCash, TakingsRepository,
-};
+    CountBy, ShiftCash, };
 use pos_db::report::{SalesFigures, SessionRecord};
 use pos_print::{
     manager::{finish, receipt_job},
