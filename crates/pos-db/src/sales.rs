@@ -1,9 +1,10 @@
 //! checkout.db, the sales record shared with the Python app (core/db_checkout.py), plus the
 //! sale's side of the cashier's shift and of stock.
 
+use crate::owed::Owed;
 use std::{path::Path, sync::Mutex};
 
-use pos_core::{ShiftTakings, TakingsRepository, clean_qty, NewSale, SaleStock, SalesRepository, SavedSale, ShiftRepository, StorageError};
+use pos_core::{ShiftTakings, TakingsRepository, clean_qty, NewSale, SalesRepository, SavedSale, ShiftRepository, StorageError};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{configure, storage, ProductsDb, UsersDb};
@@ -87,6 +88,7 @@ impl SalesDb {
         // the sales record: a committed sale must survive a power cut
         conn.execute_batch("PRAGMA synchronous=FULL;").map_err(storage)?;
         conn.execute_batch(SCHEMA).map_err(storage)?;
+        conn.execute_batch(crate::owed::OWED_SCHEMA).map_err(storage)?;
         // columns added since the first version: the same upgrades as Python's init_db
         for (table, column, ddl) in [("receipts", "gct_rate", "REAL DEFAULT NULL"), ("receipt_items", "unit", "TEXT DEFAULT NULL"), ("refunds", "paid_session_id", "INTEGER DEFAULT NULL")] {
             if conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 0")).is_err() {
@@ -138,7 +140,9 @@ impl SalesRepository for SalesDb {
             )
             .map_err(storage)?;
         }
-        let created_at: String = tx.query_row("SELECT created_at FROM receipts WHERE id = ?1", [id], |r| r.get(0)).map_err(storage)?;
+        let (created_at, uid): (String, String) = tx.query_row("SELECT created_at, uid FROM receipts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)?;
+        let sold: Vec<(i64, f64)> = s.lines.iter().map(|l| (l.product_id, l.qty)).collect();
+        crate::owed::owe(&tx, &uid, "Sale", &sold).map_err(storage)?;
         tx.commit().map_err(storage)?;
         Ok(SavedSale { number, created_at })
     }
@@ -239,26 +243,29 @@ fn take(conn: &Connection, id: i64, qty: f64, reason: &str) -> rusqlite::Result<
     Ok(())
 }
 
-impl SaleStock for ProductsDb {
-    fn take_sold(&self, lines: &[(i64, f64)]) -> Result<(), StorageError> {
+impl ProductsDb {
+    /// Moves the stock a sale or reversal owes, unless it already has: all of it, or none.
+    pub fn move_stock_once(&self, note: &Owed) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().map_err(storage)?;
         let tx = conn.transaction().map_err(storage)?;
-        for (id, qty) in lines {
-            take(&tx, *id, clean_qty(*qty), "Sale").map_err(storage)?;
+        if tx.execute("INSERT OR IGNORE INTO stock_applied (uid) VALUES (?1)", [&note.uid]).map_err(storage)? > 0 {
+            let sign = if note.returns_stock() { -1.0 } else { 1.0 };
+            for (id, qty) in &note.lines {
+                take(&tx, *id, sign * clean_qty(*qty), &note.reason).map_err(storage)?;
+            }
         }
         tx.commit().map_err(storage)
     }
 }
 
-impl ProductsDb {
-    /// Puts back what a void or refund returned: all of it, or none.
-    pub fn give_back(&self, lines: &[(i64, f64)]) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(storage)?;
-        let tx = conn.transaction().map_err(storage)?;
-        for (id, qty) in lines {
-            take(&tx, *id, -clean_qty(*qty), "Void/Refund").map_err(storage)?;
-        }
-        tx.commit().map_err(storage)
+impl SalesDb {
+    pub fn owed_stock(&self) -> Result<Vec<Owed>, StorageError> {
+        crate::owed::owed(&*self.conn.lock().map_err(storage)?)
+    }
+
+    pub fn stock_settled(&self, uid: &str) -> Result<(), StorageError> {
+        self.conn.lock().map_err(storage)?.execute("DELETE FROM stock_owed WHERE uid = ?1", [uid]).map_err(storage)?;
+        Ok(())
     }
 }
 

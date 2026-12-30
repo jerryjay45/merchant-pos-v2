@@ -4,11 +4,12 @@
 
 use pos_core::{
     dbf::DbfRow, receipt_format::Receipt, CatalogRepository, ConfigRepository, DrawerRepository, ProductRepository, QuickKeyRepository,
-    SaleStock, SalesRepository, SellItem, SessionRepository, ShiftRepository, StockRepository, StorageError, TakingsRepository,
+    SalesRepository, SellItem, SessionRepository, ShiftRepository, StockRepository, StorageError, TakingsRepository,
     TillRepository, UserAdminRepository, UserRepository,
 };
 
 use crate::{
+    owed::Owed,
     refunds::{PastRefund, RefundableLine, Reversal},
     report::{ReceiptSummary, SalesFigures, SessionRecord},
     ConfigDb, ImportOptions, ImportSummary, ProductsDb, SalesDb, UsersDb,
@@ -51,6 +52,9 @@ store! {
 store! {
     /// Receipts, voids and refunds, and the figures reports are made from.
     SalesStore: (SalesRepository TakingsRepository) for SalesDb {
+        /// Stock changes recorded but not yet made.
+        fn owed_stock(&self) -> Result<Vec<Owed>, StorageError>;
+        fn stock_settled(&self, uid: &str) -> Result<(), StorageError>;
         fn refundable(&self, receipt_id: i64) -> Result<Vec<RefundableLine>, StorageError>;
         fn was_refunded(&self, receipt_id: i64) -> Result<bool, StorageError>;
         fn receipt_session(&self, receipt_id: i64) -> Result<i64, StorageError>;
@@ -67,10 +71,10 @@ store! {
 
 store! {
     /// Products, groups and stock.
-    ProductsStore: (ProductRepository CatalogRepository StockRepository TillRepository SaleStock) for ProductsDb {
+    ProductsStore: (ProductRepository CatalogRepository StockRepository TillRepository) for ProductsDb {
         fn import_dbf(&self, rows: &[DbfRow], o: ImportOptions, commit: bool) -> Result<ImportSummary, StorageError>;
         fn group_name_of(&self, product_id: i64) -> String;
-        fn give_back(&self, lines: &[(i64, f64)]) -> Result<(), StorageError>;
+        fn move_stock_once(&self, note: &Owed) -> Result<(), StorageError>;
         fn tag_page(&self, search: &str, offset: i64, limit: i64) -> Result<(i64, Vec<SellItem>), StorageError>;
     }
 }

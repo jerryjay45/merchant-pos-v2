@@ -276,8 +276,9 @@ impl Refunds {
     fn finish_up(&self, receipt: i64, done: &Reversal, reason: &str) -> String {
         let what = if done.kind == "void" { "void" } else { "refund" };
         let mut problems = Vec::new();
-        if self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false) && self.ctx.products.give_back(&done.stock).is_err() {
-            problems.push("stock was not put back (add it on the Stock page)");
+        let tracking = self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false);
+        if pos_db::settle_stock(&*self.ctx.sales, &*self.ctx.products, tracking).is_err() {
+            problems.push("stock will be put back at the next start");
         }
         if self.slip(receipt, done, reason).is_err() {
             problems.push("the slip could not be printed");

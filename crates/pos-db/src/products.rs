@@ -79,6 +79,7 @@ impl ProductsDb {
     fn init(conn: Connection) -> Result<Self, StorageError> {
         configure(&conn)?;
         conn.execute_batch(SCHEMA).map_err(storage)?;
+        conn.execute_batch(crate::owed::APPLIED_SCHEMA).map_err(storage)?;
         migrate(&conn)?;
         setup_fts(&conn);
         Ok(Self { conn: Mutex::new(conn) })

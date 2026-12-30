@@ -6,7 +6,7 @@ pub mod cart;
 pub mod dbf;
 pub use cart::{clean_scan, convert_weight, Amounts, Cart, CartLine, SearchMode, SellItem, TillRepository};
 pub mod sale;
-pub use sale::{settle, NewSale, PayMethod, SaleLine, SaleStock, SalesRepository, SavedSale, ShiftRepository, Tender};
+pub use sale::{settle, NewSale, PayMethod, SaleLine, SalesRepository, SavedSale, ShiftRepository, Tender};
 pub mod calibration;
 pub mod logo;
 pub mod shift;

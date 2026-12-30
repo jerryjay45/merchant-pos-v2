@@ -509,11 +509,9 @@ impl Env {
         if self.ctx.users.add_shift_sales(sale.session_id, sale.total).is_err() {
             problems.push("the session's running total was not updated");
         }
-        if self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false) {
-            let sold: Vec<(i64, f64)> = sale.lines.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.qty)).collect();
-            if self.ctx.products.take_sold(&sold).is_err() {
-                problems.push("stock levels were not updated");
-            }
+        let tracking = self.ctx.config.get_bool("stock_tracking", false).unwrap_or(false);
+        if pos_db::settle_stock(&*self.ctx.sales, &*self.ctx.products, tracking).is_err() {
+            problems.push("stock levels will be updated at the next start");
         }
         let dollars = |c: i64| c as f64 / 100.0;
         let receipt = Receipt {

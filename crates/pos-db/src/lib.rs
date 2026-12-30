@@ -15,6 +15,8 @@ mod till;
 pub mod backup;
 pub mod refunds;
 pub mod report;
+mod owed;
+pub use owed::{settle_stock, Owed};
 mod store;
 pub use store::{ConfigStore, ProductsStore, SalesStore, UsersStore};
 mod uid;

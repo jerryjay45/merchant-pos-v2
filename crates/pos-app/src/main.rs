@@ -244,6 +244,10 @@ fn run(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         pos_db::backup::Backups::new(home).apply_pending(|data| startup::open_databases(data).map(drop).map_err(|e| e.to_string()))
     });
     let startup::Databases { users, config, products, sales } = startup::open_databases(dir)?;
+    // finish any stock change the program was stopped in the middle of
+    if let Err(e) = config.get_bool("stock_tracking", false).and_then(|tracking| pos_db::settle_stock(&*sales, &*products, tracking)) {
+        eprintln!("Some stock changes are still waiting: {e}");
+    }
     let receipts = dir.parent().map(|d| d.join("receipts"));
     let ctx = Arc::new(supervisor::Ctx { sales, receipts, config: config.clone(), products, users: users.clone(), printers: Arc::new(pos_print::RealPrinterSystem::default()) });
 
@@ -2330,6 +2334,7 @@ mod ui_tests {
         };
         sell();
         sell();
+        pos_db::settle_stock(&*ctx.sales, &*ctx.products, true).unwrap(); // as the till does
         let start = stock();
         win.invoke_area_selected("sales".into());
         win.invoke_page_selected("transactions".into());

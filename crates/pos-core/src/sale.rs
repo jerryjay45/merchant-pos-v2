@@ -113,11 +113,6 @@ pub trait ShiftRepository: Send + Sync {
     fn add_shift_sales(&self, session_id: i64, cents: i64) -> Result<(), StorageError>;
 }
 
-/// Takes a whole sale's quantities off stock, all or nothing.
-pub trait SaleStock: Send + Sync {
-    fn take_sold(&self, lines: &[(i64, f64)]) -> Result<(), StorageError>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -101,13 +101,15 @@ fn status_of(conn: &Connection, receipt_id: i64) -> Result<String, String> {
         .ok_or_else(|| "That receipt is no longer there.".to_string())
 }
 
-fn record(conn: &Connection, receipt_id: i64, by: i64, kind: &str, reason: &str, paid: Option<i64>, items: &[(i64, f64, f64)]) -> rusqlite::Result<f64> {
+fn record(conn: &Connection, receipt_id: i64, by: i64, kind: &str, reason: &str, paid: Option<i64>, items: &[(i64, f64, f64)], stock: &[(i64, f64)]) -> rusqlite::Result<f64> {
     let total: f64 = format!("{:.2}", items.iter().map(|i| i.2).sum::<f64>()).parse().unwrap_or(0.0);
     conn.execute(
         "INSERT INTO refunds (receipt_id, user_id, refund_type, reason, amount, paid_session_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![receipt_id, by, kind, reason, total, paid],
     )?;
     let refund = conn.last_insert_rowid();
+    let uid: String = conn.query_row("SELECT uid FROM refunds WHERE id = ?1", [refund], |r| r.get(0))?;
+    crate::owed::owe(conn, &uid, "Void/Refund", stock)?;
     for (item, qty, amount) in items {
         conn.execute("INSERT INTO refund_items (refund_id, receipt_item_id, quantity, line_amount) VALUES (?1, ?2, ?3, ?4)", params![refund, item, qty, amount])?;
     }
@@ -147,9 +149,10 @@ impl SalesDb {
         let all = lines(&tx, receipt_id).map_err(|e| e.to_string())?;
         tx.execute("UPDATE receipts SET status = 'voided' WHERE id = ?1", [receipt_id]).map_err(text)?;
         let items: Vec<(i64, f64, f64)> = all.iter().filter(|l| l.sold > 0.0).map(|l| (l.item_id, l.sold, l.amount(l.sold))).collect();
-        let amount = record(&tx, receipt_id, by, "void", reason, None, &items).map_err(text)?;
+        let stock: Vec<(i64, f64)> = all.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.sold)).collect();
+        let amount = record(&tx, receipt_id, by, "void", reason, None, &items, &stock).map_err(text)?;
         tx.commit().map_err(text)?;
-        Ok(Reversal { amount, kind: "void", stock: all.iter().filter(|l| l.product_id > 0).map(|l| (l.product_id, l.sold)).collect(), items: Vec::new() })
+        Ok(Reversal { amount, kind: "void", stock, items: Vec::new() })
     }
 
     /// Gives back `wanted` (receipt item id, quantity). `paid` is the open shift whose drawer the
@@ -186,7 +189,7 @@ impl SalesDb {
         // "full" when this takes everything that was left
         let full = all.iter().filter(|l| l.left > 0.0).all(|l| items.iter().any(|(i, q, _)| *i == l.item_id && *q >= l.left));
         let kind = if full { "full" } else { "partial" };
-        let amount = record(&tx, receipt_id, by, kind, reason, Some(paid), &items).map_err(text)?;
+        let amount = record(&tx, receipt_id, by, kind, reason, Some(paid), &items, &stock).map_err(text)?;
         if lines(&tx, receipt_id).map_err(|e| e.to_string())?.iter().all(|l| l.left <= 0.0) {
             tx.execute("UPDATE receipts SET status = 'refunded' WHERE id = ?1", [receipt_id]).map_err(text)?;
         }
