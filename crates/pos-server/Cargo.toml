@@ -1,0 +1,14 @@
+[package]
+name = "pos-server"
+version.workspace = true
+edition.workspace = true
+
+# The shop's server: one PC owns the SQLite files and the tills ask it, over an encrypted
+# connection. Also holds the till's side of that conversation.
+[dependencies]
+pos-core = { path = "../pos-core" }
+pos-db = { path = "../pos-db" }
+serde = { workspace = true }
+serde_json = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }

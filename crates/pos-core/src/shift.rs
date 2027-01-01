@@ -51,7 +51,7 @@ pub fn parse_cash(text: &str) -> Result<i64, String> {
         .ok_or_else(|| "Enter an amount of 0 or more, like 1500 or 1500.50.".to_string())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Shift {
     pub open: bool,
     /// Cents; None only for sessions an old version opened with tracking off.

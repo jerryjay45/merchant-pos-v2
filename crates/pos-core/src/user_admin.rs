@@ -47,7 +47,7 @@ impl UserForm {
 }
 
 /// The changes an edit writes. A `None` password hash leaves the password alone.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserEdit {
     pub full_name: String,
     pub username: String,

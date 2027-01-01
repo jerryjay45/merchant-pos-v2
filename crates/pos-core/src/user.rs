@@ -1,7 +1,7 @@
 use std::{fmt, str::FromStr};
 
 /// Same three roles (and spellings) as the `users.role` CHECK constraint in the Python app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Role {
     Cashier,
     Supervisor,
@@ -50,7 +50,7 @@ impl FromStr for Role {
 }
 
 /// A signed-in user. Deliberately has no password hash, so it is safe to hand to the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct User {
     pub id: i64,
     pub full_name: String,
@@ -60,7 +60,7 @@ pub struct User {
 }
 
 /// What the repository returns: a user plus the stored hash (never leaves `pos-core`/`pos-db`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UserRecord {
     pub user: User,
     pub password_hash: String,

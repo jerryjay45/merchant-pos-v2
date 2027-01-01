@@ -21,7 +21,7 @@ pub struct SalesFigures {
 }
 
 /// The session row and who did what to it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SessionRecord {
     pub info: SessionInfo,
     pub cashier: String,

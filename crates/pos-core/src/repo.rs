@@ -35,7 +35,7 @@ pub trait SessionRepository: Send + Sync {
     fn has_open_session(&self, user_id: i64) -> Result<bool, StorageError>;
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Business {
     /// May contain several lines (one typed line = one printed line).
     pub name: String,
@@ -43,7 +43,7 @@ pub struct Business {
 }
 
 /// The full `business` table row (what the setup wizard and receipts use).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BusinessInfo {
     pub name: String,
     pub address: String,

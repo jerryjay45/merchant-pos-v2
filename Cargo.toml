@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pos-core", "crates/pos-db", "crates/pos-print", "crates/pos-app"]
+members = ["crates/pos-core", "crates/pos-db", "crates/pos-server", "crates/pos-print", "crates/pos-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,7 @@ edition = "2021"
 
 [workspace.dependencies]
 thiserror = "1"
+serde = { version = "1", features = ["derive"] }
 argon2 = { version = "0.5", features = ["std"] }
 password-hash = { version = "0.5", features = ["getrandom"] }
 sha2 = "0.10"

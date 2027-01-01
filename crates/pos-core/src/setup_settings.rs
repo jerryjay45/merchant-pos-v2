@@ -21,7 +21,7 @@ pub fn one_line(text: &str) -> String {
 
 /// What the Business page shows and saves. The name and address may have several lines (one typed
 /// line = one printed line); the second line is a single line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BusinessDetails {
     pub name: String,
     pub subtitle: String,

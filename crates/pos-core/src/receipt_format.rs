@@ -60,7 +60,7 @@ pub struct Receipt {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionInfo {
     pub id: i64,
     pub user_id: Option<i64>,
@@ -124,7 +124,7 @@ pub struct RefundPaid {
 }
 
 /// A paid-out or safe drop.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CashRemoved {
     pub safe_drop: bool,
     pub amount: f64,
